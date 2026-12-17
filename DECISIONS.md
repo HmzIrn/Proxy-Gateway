@@ -223,6 +223,14 @@ unacceptable.
 **Rejected:** C# (better fit, slower to build), Go (not installed), Node (weak at low-level
 networking).
 
+**Packaging (Wave 3, verified live 2026-12-17):** entry point `main.py`; PyInstaller onefile
+`--noconsole` via `deploy/windows/proxy-agent.spec` + `deploy/windows/build.py` writes
+`dist/proxy-agent.exe` (56.8 MB), bundling `client/config.base.json`, `singbox/sing-box.exe` and
+`singbox/wintun.dll`. When frozen, `AppPaths.singbox_binary` resolves
+`<sys._MEIPASS>/singbox/sing-box.exe` and `AppPaths.base_config` `<sys._MEIPASS>/client/config.base.json`,
+falling back to the exe directory if not bundled. Single instance is a `Local\ProxyGatewayAgent`
+named mutex (`CreateMutexW`, `ERROR_ALREADY_EXISTS` → exit 0).
+
 ### D11 — Git from step zero, orchestrator-owned shared files
 **Decision:** `git init` before any lane writes code. `core/contracts.py`,
 `pyproject.toml`, `requirements.txt`, `README.md`, `.gitignore` are orchestrator-only.
@@ -378,3 +386,6 @@ no lane copies secrets or SSH keys into the repo.
 | 2026-12-17 | Lane D landed (`core/observer.py`): learning loop with 60 s per-host debounce, LRU candidates (5000), excluded-host filters, `reset()`, `sweep()`; orchestrator review fix: empty `/connections` snapshot is not a reset (lone blocked flow still learned) — explicit `reset()` only |
 | 2026-12-17 | Lane E-shell landed: `TrayController`/`TrayApp` (pystray+Pillow, generated state icons), tkinter dialogs, PowerShell `Register-ScheduledTask` autostart helpers + `deploy/windows/install_task.ps1`, 101 UI tests |
 | 2026-12-17 | Lane B landed: `client/config.base.json` (sniff action migrated from removed inbound `sniff` fields), `core/config.py` (AppPaths, DPAPI secrets, prefs, runtime config, logging, credential import CLI), `core/supervisor.py` (process supervision/backoff/pid-file/orphan reap, Clash API health + `/connections`), `core/engine.py` (EngineImpl state machine + observer integration), 89 tests + `sing-box check` on rendered config. **D8 deviation verified**: sing-box 1.14.9 Clash API reload is a no-op stub → reload = re-render + in-place restart. Orchestrator review fix: added `manual` to the method vocabulary (`contracts`/`store`) and `EngineImpl.force_proxy` records `method="manual"`. Real DPAPI `secrets.json` seeded; `client/singbox/sing-box.exe` 1.14.9 placed (gitignored); `wintun.dll` still to add |
+| 2026-12-17 | `wintun.dll` 0.14.1 amd64 placed next to `sing-box.exe` (gitignored, SHA-256 `e5da8447…dafce`); PyInstaller 6.22.3 installed |
+| 2026-12-17 | Wave 3 landed: `main.py` (single-instance mutex `Local\ProxyGatewayAgent`, `build_engine` wiring, logging, missing-secrets dialog/exit 2, `TrayApp.run` + `shutdown`, hidden `--smoke-seconds`), frozen bundle paths (`<sys._MEIPASS>/singbox/sing-box.exe`, `<sys._MEIPASS>/client/config.base.json`), `deploy/windows/proxy-agent.spec` + `build.py` (onefile noconsole with sing-box + wintun + generated icon), `tools/live_check.py`, `tests/test_main.py`; built `dist/proxy-agent.exe` (56.8 MB) and elevated smoke run verified tray/engine/TUN/clean shutdown |
+| 2026-12-17 | Live elevated home-network TUN check (`tools/live_check.py`) passed: `84448d3ff901` (`Home-WiFi`), `ProxyGW` TUN present, direct TUN egress home IP (not VM), agent proxy + `force_proxy` via VM `203.0.113.10`, `never_proxy` direct, observer learns nothing on unfiltered network, clean shutdown with no sing-box left and adapter removed. Found and fixed two netid bugs: stale ARP → gateway MAC null (now ping-primes ARP + caches MAC, `73e3444`); own `ProxyGW` TUN default route became a fake network (now excluded in PowerShell/ipconfig/raw and SSID only attached to wireless uplinks, `bbf3ce5`). `G4` still open (needs filtered Campus-WiFi) |

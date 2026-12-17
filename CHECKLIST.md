@@ -176,7 +176,7 @@ OCI CLI: `~/bin/oci.exe`, profile `DEFAULT`, region `me-example-1`.
 - [x] `engine.py`: `EngineImpl` implements `Engine`; state machine (`starting/idle/active/paused/vm-down/error`); poll `NetworkDetector` every 5 s; on network change: stop → load profile → ruleset → start; observer tick 1 s + reset on switch; pause/resume; reload_rules; restart_tunnel; force_proxy / never_proxy; blocked_count; `diagnostics()`; persists `state.json` (`paused`, `last_network_key`, `clean_shutdown`)
 - [x] orchestrator review fix: `manual` added to method vocabulary (`contracts.py`, `store.py`); `force_proxy` stores `method="manual"`, confidence 1.0
 - [x] tests: config merge snapshot, supervisor backoff/reload/health/connections with fake process/http, engine network-switch state transitions and actions with fakes (89 tests in the three files)
-- [ ] `wintun.dll` for TUN mode not placed yet (add to `client/singbox/`, gitignored)
+- [x] `wintun.dll` 0.14.1 amd64 placed in `client/singbox/` next to `sing-box.exe` (gitignored; SHA-256 `e5da8447dc2c320edc0fc52fa01885c103de8c118481f683643cacc3220dafce`); TUN verified live on `ProxyGW`
 
 ---
 
@@ -184,11 +184,12 @@ OCI CLI: `~/bin/oci.exe`, profile `DEFAULT`, region `me-example-1`.
 
 Wave 2 shell **done & committed** (101 UI tests): `TrayApp`/`TrayController` driven only through the `Engine` protocol, generated 64px state-coloured icons (active/idle/learning/paused/starting/vm-down/error), menu (status, Pause/Resume, Force-proxy…, Never proxy…, Open records, Reload rules, Restart tunnel, Copy diagnostics, Exit), tkinter dialogs, Task Scheduler autostart (`Register-ScheduledTask`, logon, RunLevel Highest, restart 3×/1 min, no time limit, IgnoreNew) + `deploy/windows/install_task.ps1` (`-ExePath`, `-Args`, `-User`, `-Uninstall`, `-WhatIf`).
 
-Wave 3 (E-final) still open:
+Wave 3 (E-final) **done & committed**:
 
-- [ ] single-instance mutex
-- [ ] PyInstaller spec: onefile, noconsole, bundle `sing-box.exe` + `wintun.dll`, icon
-- [ ] smoke: build, run, tray appears, pause toggles state, exit cleans up sing-box
+- [x] single-instance mutex (`Local\ProxyGatewayAgent`, `CreateMutexW`, `ERROR_ALREADY_EXISTS` → exit 0; fails open if API unavailable; injectable api + tests)
+- [x] `main.py` entry point: `--root`, logging under `%LOCALAPPDATA%\ProxyGateway\logs`, DPAPI `secrets.json` load (missing → error dialog + exit 2), `build_engine()` wiring `NetworkDetector`/`Store`/`Prober`/`RuleSetWriter`/`SingBoxSupervisor`/`EngineImpl`, `TrayApp(engine).run()`, `engine.shutdown()` in `finally`; hidden `--smoke-seconds` for automated smoke
+- [x] PyInstaller onefile spec `deploy/windows/proxy-agent.spec` (noconsole, bundles `client/config.base.json`, `singbox/sing-box.exe` + `singbox/wintun.dll`, generated icon) + `deploy/windows/build.py` (verifies binaries, generates `build/proxy-agent.ico` via `ui.tray.make_icon("active")`, runs PyInstaller); frozen `AppPaths.singbox_binary` resolves `<sys._MEIPASS>/singbox/sing-box.exe` with exe-dir fallback
+- [x] build `dist/proxy-agent.exe` (onefile, **56.8 MB**); elevated smoke `dist\proxy-agent.exe --smoke-seconds 16`: tray thread ran, engine detected `84448d3ff901` / `Home-WiFi`, sing-box started `ProxyGW` TUN (log shows `router: found process path: ...\dist\proxy-agent.exe` → direct), clean shutdown (`clean_shutdown: true`), no `sing-box.exe` left, adapter removed
 
 ---
 
@@ -226,7 +227,20 @@ also gives a second network for profile isolation).
 - [x] `https://store.epicgames.com` loads through that client
 - [x] direct `store.epicgames.com` still hangs
 
-## Gate G4 — after Lanes B/C/D
+## Live checks on home network `Home-WiFi` (elevated, 2026-12-17) — routing/TUN verified, NOT full G4
+
+Home is unfiltered, so the learning loop cannot be asserted here (observer correctly learns
+nothing). `python tools/live_check.py` (UAC elevated) passed every check:
+
+- [x] network detected `84448d3ff901` (`wifi`, `Home-WiFi`, `192.168.50.0/24`, gateway MAC `02:aa:bb:cc:dd:02`); VM reachable (RTT ~16 ms)
+- [x] sing-box `running`; TUN adapter `ProxyGW` present; VM 203.0.113.10:443
+- [x] direct TUN `https://ifconfig.me` → home IPv6 (NOT the VM) → unblocked traffic stays direct
+- [x] agent proxy `http://127.0.0.1:1081` → `203.0.113.10` (VM)
+- [x] `force_proxy("ifconfig.me")` → TUN curl egress `203.0.113.10` (rule set routes via `vm`); `never_proxy` → direct again; temp record cleaned up
+- [x] shutdown → `clean_shutdown: true`, zero `sing-box.exe` processes, `ProxyGW` removed
+- [x] regressions caught live and fixed: (1) stale/missing ARP made gateway MAC null → different network key; now `ping -n 1 -w 500` primes ARP + per-source MAC cache (`73e3444`). (2) Once TUN came up its default route `ProxyGW` (`172.19.0.0/30`) masqueraded as a new network; now PowerShell excludes `ProxyGW`/`*sing-box*`/`*wintun*`, ipconfig skips tunnel sections, raw read rejects tunnel adapters, and Wi-Fi SSID/BSSID is only attached when the route is wireless (`bbf3ce5`, test added)
+
+## Gate G4 — after Lanes B/C/D — **still open: requires filtered Campus-WiFi + elevated run**
 
 - [ ] fresh profile + visit a blocked host → fails once → retry works → `networks/<key>.json` contains it with `method: sni-drop`
 - [ ] `rules/<key>.json` contains the host; Clash API shows `chains: ["vm"]` on the next connection
