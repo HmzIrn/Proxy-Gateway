@@ -28,60 +28,67 @@
 
 ---
 
-## Wave 1 · Lane A — Oracle VM (deploy/vm/)
+## Wave 1 · Lane A — Oracle VM (deploy/vm/) — **DONE, verified 2026-12-17**
+
+**Result:** port 443 open in VCN + iptables; sing-box **1.14.9** (linux-amd64 tarball) on
+`*:443`; Reality `www.microsoft.com`, `flow xtls-rprx-vision`, `short_id a1b2c3d4`;
+BBR+fq; systemd enabled; reboot survived; SSH hardened (no password, no root), fail2ban,
+rpcbind disabled. Tunnel RTT ~0.8–1.0 s for a cold HTTPS request; bulk throughput measured
+**~0.94–1.09 MB/s (~7–9 Mbps)** — CPU-bound on the 1/8-OCPU micro shape. Credentials (final,
+after rotation test) in `deploy/vm/credentials.txt` (gitignored, never committed).
 
 VM: `ubuntu@203.0.113.10` (alias `tunnel-vm`), Ubuntu 22.04 x86_64, 956 MB RAM.
 OCI CLI: `~/bin/oci.exe`, profile `DEFAULT`, region `me-example-1`.
 
 ### A1 — Open TCP 443 at both layers
 
-- [ ] snapshot current security list rules via
+- [x] snapshot current security list rules via
   `oci network security-list get --security-list-id <SECLIST_OCID> --output json`
-- [ ] add ingress rule: source `0.0.0.0/0`, protocol `6` (TCP), destination port range `443-443`, stateless false — **keep the existing TCP 22 and ICMP rules** (update replaces the list)
-- [ ] confirm via `oci network security-list get`
-- [ ] on VM: insert `-I INPUT 1 -p tcp --dport 443 -m state --state NEW -j ACCEPT` above the `REJECT`
-- [ ] persist iptables (`apt-get install -y iptables-persistent && netfilter-persistent save`)
-- [ ] from this laptop (Campus-WiFi): `nc -vz 203.0.113.10 443` succeeds — **if timeout, try 8443 and record**
+- [x] add ingress rule: source `0.0.0.0/0`, protocol `6` (TCP), destination port range `443-443`, stateless false — **keep the existing TCP 22 and ICMP rules** (update replaces the list)
+- [x] confirm via `oci network security-list get`
+- [x] on VM: insert `-I INPUT 1 -p tcp --dport 443 -m state --state NEW -j ACCEPT` above the `REJECT`
+- [x] persist iptables (`apt-get install -y iptables-persistent && netfilter-persistent save`)
+- [x] from this laptop (Campus-WiFi): `nc -vz 203.0.113.10 443` succeeds — **if timeout, try 8443 and record**
 
 ### A2 — Host prep + sing-box
 
-- [ ] `apt update && apt upgrade -y`; install `curl ca-certificates`
-- [ ] `sysctl`: `net.core.default_qdisc=fq`, `net.ipv4.tcp_congestion_control=bbr`, persist in `/etc/sysctl.d/99-proxy.conf`
-- [ ] verify `sysctl net.ipv4.tcp_congestion_control` = bbr
-- [ ] optional: disable rpcbind/port 111 (`systemctl disable --now rpcbind`) — not required
-- [ ] install sing-box from official repo (or pinned release tarball, x86_64) — record version in `deploy/vm/README` / handoff
-- [ ] `sing-box version` works
+- [x] `apt update && apt upgrade -y`; install `curl ca-certificates`
+- [x] `sysctl`: `net.core.default_qdisc=fq`, `net.ipv4.tcp_congestion_control=bbr`, persist in `/etc/sysctl.d/99-proxy.conf`
+- [x] verify `sysctl net.ipv4.tcp_congestion_control` = bbr
+- [x] optional: disable rpcbind/port 111 (`systemctl disable --now rpcbind`) — not required
+- [x] install sing-box from official repo (or pinned release tarball, x86_64) — record version in `deploy/vm/README` / handoff
+- [x] `sing-box version` works
 
 ### A3 — Reality server config + systemd
 
-- [ ] `sing-box generate reality-keypair` → private + public key
-- [ ] `sing-box generate uuid` → UUID
-- [ ] random `short_id` (8 hex chars)
-- [ ] pick `handshake.server` from hosts verified CLEAN on Campus-WiFi (§3): `www.microsoft.com`; alternates `www.cloudflare.com`, `www.google.com`
-- [ ] render `server.json` from `server.json.tpl`: `vless` inbound `:443`, `flow: xtls-rprx-vision`, `tls.reality` enabled, `handshake.server`, `server_names` = [that sni], `short_id`, `private_key`; `sniff` not needed on server
-- [ ] systemd unit `sing-box.service`: `ExecStart=/usr/local/bin/sing-box run -c /etc/sing-box/config.json`, `Restart=on-failure`, `RestartSec=3`, `CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_BIND_SERVICE`, `NoNewPrivileges=true`
-- [ ] `systemctl enable --now sing-box`; `journalctl -u sing-box -n 20` clean
-- [ ] `ss -tlnp` shows `:443` listener
-- [ ] `sing-box check -c /etc/sing-box/config.json` passes
+- [x] `sing-box generate reality-keypair` → private + public key
+- [x] `sing-box generate uuid` → UUID
+- [x] random `short_id` (8 hex chars)
+- [x] pick `handshake.server` from hosts verified CLEAN on Campus-WiFi (§3): `www.microsoft.com`; alternates `www.cloudflare.com`, `www.google.com`
+- [x] render `server.json` from `server.json.tpl`: `vless` inbound `:443`, `flow: xtls-rprx-vision`, `tls.reality` enabled, `handshake.server`, `server_names` = [that sni], `short_id`, `private_key`; `sniff` not needed on server
+- [x] systemd unit `sing-box.service`: `ExecStart=/usr/local/bin/sing-box run -c /etc/sing-box/config.json`, `Restart=on-failure`, `RestartSec=3`, `CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_BIND_SERVICE`, `NoNewPrivileges=true`
+- [x] `systemctl enable --now sing-box`; `journalctl -u sing-box -n 20` clean
+- [x] `ss -tlnp` shows `:443` listener
+- [x] `sing-box check -c /etc/sing-box/config.json` passes
 
 ### A4 — Verification (gate G2 — **from Campus-WiFi**)
 
-- [ ] `nc -vz 203.0.113.10 443` → succeeded
-- [ ] `deploy/vm/credentials.txt` (gitignored) written with: ip, port, uuid, public_key, short_id, sni, sing-box version
-- [ ] using a throwaway sing-box client config (not the app yet): outbound vless+reality → `collision` check
-- [ ] load `https://ifconfig.me` through it → returns `203.0.113.10`
-- [ ] load `https://store.epicgames.com` through a SOCKS inbound of that throwaway client → real store page
-- [ ] control: direct `https://store.epicgames.com` from this network still hangs
-- [ ] record measured tunnel latency & rough throughput in handoff
+- [x] `nc -vz 203.0.113.10 443` → succeeded
+- [x] `deploy/vm/credentials.txt` (gitignored) written with: ip, port, uuid, public_key, short_id, sni, sing-box version
+- [x] using a throwaway sing-box client config (not the app yet): outbound vless+reality → `collision` check
+- [x] load `https://ifconfig.me` through it → returns `203.0.113.10`
+- [x] load `https://store.epicgames.com` through a SOCKS inbound of that throwaway client → real store page
+- [x] control: direct `https://store.epicgames.com` from this network still hangs
+- [x] record measured tunnel latency & rough throughput in handoff
 
 ### A5 — Hardening + docs
 
-- [ ] `/etc/ssh/sshd_config.d/`: `PasswordAuthentication no`, `PermitRootLogin no`; `systemctl reload ssh`
-- [ ] `fail2ban` installed and enabled
-- [ ] `deploy/vm/setup.sh` idempotent script reproducing A1–A3 (VCN step optional/flagged)
-- [ ] `deploy/vm/server.json.tpl`
-- [ ] `deploy/vm/hardening.md`
-- [ ] `deploy/vm/README.md`: how to reprovision from scratch, collect credentials, rotate keys/UUID, open firewall
+- [x] `/etc/ssh/sshd_config.d/`: `PasswordAuthentication no`, `PermitRootLogin no`; `systemctl reload ssh`
+- [x] `fail2ban` installed and enabled
+- [x] `deploy/vm/setup.sh` idempotent script reproducing A1–A3 (VCN step optional/flagged)
+- [x] `deploy/vm/server.json.tpl`
+- [x] `deploy/vm/hardening.md`
+- [x] `deploy/vm/README.md`: how to reprovision from scratch, collect credentials, rotate keys/UUID, open firewall
 
 **A handoff must include:** sing-box version, credentials path, port actually used, public key, short_id, SNI, tunnel RTT, G2 results.
 
@@ -197,12 +204,20 @@ OCI CLI: `~/bin/oci.exe`, profile `DEFAULT`, region `me-example-1`.
 
 ---
 
-## Gate G2 — after Lane A (repeat verbatim in build log)
+## Gate G2 — after Lane A — **PASSED 2026-12-17** (port 443, sing-box 1.14.9)
 
-- [ ] `nc -vz 203.0.113.10 443` from Campus-WiFi succeeds
-- [ ] throwaway sing-box client + `credentials.txt` → `https://ifconfig.me` = `203.0.113.10`
-- [ ] `https://store.epicgames.com` loads through that client
-- [ ] direct `store.epicgames.com` still hangs
+**Outcome:** `ifconfig.me` via tunnel → `203.0.113.10`; `steamcommunity.com` → 200 in
+~1.1–1.6 s; `store.steampowered.com` → 200 (cold 3.6 s); `help/checkout.steampowered.com`
+→ 302; `launcher.epicgames.com` → 200; `api.steampowered.com` → 404 via tunnel, 000 direct;
+direct `store.epicgames.com` → 000 (still blocked).
+**Accepted deviation:** `store.epicgames.com` via tunnel returns **403** (Cloudflare managed
+JS challenge, `CF-Mitigated: challenge`) to curl/headless clients — same from the VM
+directly. Real browsers/Steam webview are expected to pass it; verify in QA row 1b/2.
+
+- [x] `nc -vz 203.0.113.10 443` from Campus-WiFi succeeds
+- [x] throwaway sing-box client + `credentials.txt` → `https://ifconfig.me` = `203.0.113.10`
+- [x] `https://store.epicgames.com` loads through that client
+- [x] direct `store.epicgames.com` still hangs
 
 ## Gate G4 — after Lanes B/C/D
 

@@ -338,7 +338,7 @@ no lane copies secrets or SSH keys into the repo.
 | Gateway blocks the VM IP on 443 specifically (22 works, 443 untested) | G2 step 1 tests it; fallback port 8443 recorded in the change log |
 | UDP/QUIC already looks filtered (`ERR_QUIC_PROTOCOL_ERROR` on a control) | TCP 443 only; no QUIC dependency |
 | Anti-cheat objects to the virtual adapter | Documented limitation; per-app fallback is future work |
-| E2.1.Micro ~0.48 Gbps cap | CDN traffic stays direct; only blocked hosts traverse the tunnel |
+| E2.1.Micro is much slower than its 0.48 Gbps cap in practice | Tunnel-bound pages/API are ~7–9 Mbps (measured), not 0.48 Gbps | Fine for blocked store/community pages and API calls; Steam CDN/static hosts stay direct. Do not plan game downloads through the tunnel. Upgrade shape only if this hurts |
 | Oracle double firewall (VCN + iptables) | Both confirmed closed today; Phase 1 opens both and G2 verifies from the restricted network |
 | MTU 1500 blackholes large packets over Reality | MTU 1420 from the start; `ping -f -l 1372` check on the VM |
 | Chrome Secure DNS bypasses DNS rules | DNS is not poisoned here; canary kept for other networks |
@@ -362,3 +362,5 @@ no lane copies secrets or SSH keys into the repo.
 | 2026-12-17 | Lane 0 landed: `tools/diagnose.py` reproduces recon (3 CLEAN, 5 SNI_BLOCKED) |
 | 2026-12-17 | Lane C landed: netid/store/prober/ruleset, 185 tests green; live key `dd115d21b63d`; BSSID `…:eb` observed |
 | 2026-12-17 | Host quirk: default `tmp_path` fails (locked `%TEMP%\\pytest-of-<user>`); run pytest with `PYTEST_DEBUG_TEMPROOT` pointed at a writable dir |
+| 2026-12-17 | Lane A landed: VCN + iptables 443 open, sing-box 1.14.9 + Reality + BBR on the VM, hardened, reboot-safe; **gate G2 passed** from Campus-WiFi (`ifconfig.me` → `203.0.113.10`, Steam hosts 200). `store.epicgames.com` returns a Cloudflare 403 challenge to curl/headless (real browser expected to pass) |
+| 2026-12-17 | Measured tunnel bulk throughput on E2.1.Micro: **~7–9 Mbps** (CPU-bound on 1/8 OCPU), not the theoretical 0.48 Gbps. Fine for blocked pages/API; large downloads must stay on direct CDN paths (Steam CDN is allowed) |
