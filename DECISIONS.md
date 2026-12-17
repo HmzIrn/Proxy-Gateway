@@ -174,13 +174,21 @@ per host. Never learn loopback, private IPs, or the VM's own address.
 **Rejected:** per-connection retry in the engine (sing-box has no "try direct then fall back"
 outbound); Python in the hot path for all traffic (throughput, breaks R1's spirit).
 
-### D7 — Network identity is link-layer, never IP alone
-**Decision:** `key = sha1(kind + (ssid|bssid) + gateway_mac + subnet)[:12]`. Wi-Fi: SSID +
-BSSID from `netsh wlan show interfaces`. Ethernet: default gateway MAC (`GetIpNetTable2`)
-+ subnet. Debounce 2 identical samples to survive roaming.
+### D7 — Network identity is link-layer, never IP alone; BSSID is metadata only
+**Decision:**
+- Wi-Fi: `key = sha1(f"wifi|{ssid}|{gateway_mac}|{subnet}")[:12]`
+- Ethernet: `key = sha1(f"ethernet|{gateway_mac}|{subnet}")[:12]`
+- `subnet` normalised CIDR (e.g. `10.20.0.0/22`); sources: SSID from `netsh wlan show
+  interfaces`, gateway MAC from `GetIpNetTable2`/`arp`, subnet from the adapter.
+- BSSID is stored on `NetworkId` as metadata but **excluded from the key**. Debounce 2
+  identical samples before reporting a change.
 **Reasoning:** R3. DHCP re-leases and AP roaming must not fork a profile; a different
 network that reuses `192.168.1.0/24` must not merge into an existing one. Unknown networks
 auto-create a blank profile — never inherit another network's rules.
+**Recon correction (2026-12-17):** live `netsh` showed the same SSID `Campus-WiFi` on two APs
+with BSSIDs `02:aa:bb:cc:dd:ae` and `02:aa:bb:cc:dd:eb`, same gateway MAC
+`02:aa:bb:cc:dd:01`. Including BSSID in the key (as first drafted) would have forked the
+profile on every roam. BSSID was removed from the key.
 
 ### D8 — Rule set is a local file, rewritten and hot-reloaded
 **Decision:** `rules/<key>.json` in sing-box `source` rule-set format, referenced as a
@@ -350,3 +358,5 @@ no lane copies secrets or SSH keys into the repo.
 | 2026-12-15 | Initial plan (`<design-plan>`) |
 | 2026-12-17 | Recon completed; D5, D9, D12, D13, D14 finalized; file adopted as `DECISIONS.md` |
 | 2026-12-17 | Wave 0: repo scaffolded, contracts frozen |
+| 2026-12-17 | D7 corrected: BSSID excluded from network key (roaming observed between `…:ae` and `…:eb` APs, same SSID + gateway MAC) |
+| 2026-12-17 | Lane 0 landed: `tools/diagnose.py` reproduces recon (3 CLEAN, 5 SNI_BLOCKED) |

@@ -28,7 +28,7 @@ EngineState = str  # Literal["starting", "idle", "learning", "active", "paused",
 
 @dataclass(frozen=True)
 class NetworkId:
-    key: str  # sha1(kind|ssid_or_bssid|gateway_mac|subnet)[:12]
+    key: str  # sha1("wifi|ssid|gateway_mac|subnet")[:12] or sha1("ethernet|gateway_mac|subnet")[:12]
     kind: str  # "wifi" | "ethernet"
     ssid: str | None
     bssid: str | None

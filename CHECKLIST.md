@@ -5,26 +5,26 @@
 
 ---
 
-## Wave 0 — Orchestrator setup
+## Wave 0 — Orchestrator setup (done 2026-12-17)
 
 - [x] `DECISIONS.md` written (decisions D1–D14 + reasoning + recon facts)
 - [x] `CHECKLIST.md` written (this file)
-- [ ] `git init`, `core.autocrlf=input`, initial commit
-- [ ] `.gitignore` (venv, `__pycache__`, `client/singbox/`, `**/credentials*`, `*.key`, `.env`)
-- [ ] `.editorconfig`, `pyproject.toml`, `requirements.txt`, `README.md` (run + architecture stub)
-- [ ] `core/__init__.py`
-- [ ] `core/contracts.py` frozen (NetworkId, DomainRecord, NetworkProfile, ProbeResult, ConnSnapshot, Health, Verdict, Method incl. `sni-drop`, EngineState, Protocols: NetworkDetector, Store, Prober, RuleSetWriter, SingBoxController, Engine)
-- [ ] `tests/fakes.py`: FakeStore, FakeProber, FakeRuleSetWriter, FakeSingBox, FakeDetector, FakeClock
-- [ ] `tests/test_contracts.py` passes with fakes (gate **G1**)
-- [ ] `~/.ssh/config` alias `tunnel-vm` → `ubuntu@203.0.113.10`, `IdentityFile ~/.ssh/id_ed25519`, `IdentitiesOnly yes`, `ServerAliveInterval 30`
-- [ ] confirm `ssh tunnel-vm true` works; key never copied into repo
-- [ ] dispatch Wave 1 lanes A, C, 0 with this file + `DECISIONS.md` + contracts
-- [ ] commit lane results after review
+- [x] `git init`, initial commit, lane commits per lane
+- [x] `.gitignore` (venv, `__pycache__`, `client/singbox/`, `**/credentials*`, `*.key`, `.env`)
+- [x] `.editorconfig`, `pyproject.toml`, `requirements.txt`, `README.md`
+- [x] `core/__init__.py`
+- [x] `core/contracts.py` frozen (NetworkId, DomainRecord, NetworkProfile, ProbeResult, ConnSnapshot, Health, Verdict, Method incl. `sni-drop`, EngineState, Protocols: NetworkDetector, Store, Prober, RuleSetWriter, SingBoxController, Engine)
+- [x] `tests/fakes.py`: FakeStore, FakeProber, FakeRuleSetWriter, FakeSingBox, FakeDetector, FakeClock, FakeEngine
+- [x] `tests/test_contracts.py` passes with fakes (gate **G1**)
+- [x] `~/.ssh/config` alias `tunnel-vm` → `ubuntu@203.0.113.10`, `IdentityFile ~/.ssh/id_ed25519`, `IdentitiesOnly yes`, `ServerAliveInterval 30`
+- [x] confirm `ssh tunnel-vm true` works; key never copied into repo
+- [x] dispatch Wave 1 lanes A, C, 0
+- [ ] commit lane results after review (Lane 0 committed; A, C pending)
 
 ## Gate G1
 
-- [ ] every lane has a passing stub test built on `tests/fakes.py`
-- [ ] `pytest` green from repo root
+- [x] every lane has a passing stub test built on `tests/fakes.py`
+- [x] `pytest` green from repo root
 
 ---
 
@@ -87,15 +87,17 @@ OCI CLI: `~/bin/oci.exe`, profile `DEFAULT`, region `me-example-1`.
 
 ---
 
-## Wave 1 · Lane 0 — `tools/diagnose.py`
+## Wave 1 · Lane 0 — `tools/diagnose.py` — **DONE, committed**
 
-- [ ] prints current `NetworkId` (ssid/bssid/gw mac/subnet/dns) — may use `core/netid.py` once Lane C lands, or inline + flag
-- [ ] seed list: 3 controls + `steamcommunity.com`, `store.steampowered.com`, `api.steampowered.com`, `store.epicgames.com`, plus `--hosts` arg
-- [ ] per host: system DNS resolve, DoH resolve (dns.google), direct TLS handshake + first byte with **2.5 s** timeout, optional `--proxy socks5h://127.0.0.1:1081`
-- [ ] verdict per host: `CLEAN` / `SNI_BLOCKED` / `IP_BLOCKED` / `DNS_POISONED` / `UNKNOWN`
-- [ ] markdown table output; `--json` for tests
-- [ ] unit tests with a fake probe layer (no real network in pytest)
-- [ ] run on Campus-WiFi against `DECISIONS.md` §3: reproduces SNI_BLOCKED for the 8 blocked hosts and CLEAN for controls
+- [x] prints current network facts (ssid/bssid/gw mac/subnet/dns)
+- [x] seed list: 3 controls + 5 blocked hosts, `--hosts` arg
+- [x] per host: system DNS resolve, DoH resolve (dns.google), direct TLS handshake + first byte with 2.5 s timeout, optional `--proxy socks5h://127.0.0.1:1081`
+- [x] verdict per host: `CLEAN` / `SNI_BLOCKED` / `IP_BLOCKED` / `DNS_POISONED` / `UNKNOWN` (+ `dns_state: differ` for geo-DNS, not poisoning)
+- [x] markdown table output; `--json` for tests
+- [x] 39 unit tests with fake transport (no real network in pytest)
+- [x] live run on Campus-WiFi reproduces DECISIONS §3: 5 SNI_BLOCKED, 3 CLEAN, DNS clean
+- [x] deviation accepted: `DNS_POISONED` needs strong evidence; disjoint public sets shown as "differ"
+- [x] finding passed to Lane C: blocked hosts complete TLS handshake then hang on first read → `ok` requires ≥1 byte
 
 ---
 
