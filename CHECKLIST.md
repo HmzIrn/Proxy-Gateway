@@ -166,14 +166,17 @@ OCI CLI: `~/bin/oci.exe`, profile `DEFAULT`, region `me-example-1`.
 
 ---
 
-## Wave 2 · Lane B — Client data plane (core/config.py, supervisor.py, engine.py, client/)
+## Wave 2 · Lane B — Client data plane (core/config.py, supervisor.py, engine.py, client/) — **DONE, committed** (403 tests green)
 
-- [ ] `client/config.base.json`: tun inbound (ProxyGW, 172.19.0.1/30, mtu 1420, auto_route, strict_route, sniff), mixed inbound `127.0.0.1:1081` tag `agent-proxy`, vless+reality outbound `vm`, direct outbound, route rules in the exact §4 order, `rule_set` local `rules/<key>.json` tag `blocked`, `final: direct`, `experimental.clash_api` 127.0.0.1:9090 + secret
-- [ ] `config.py`: paths, `secrets.json` DPAPI (win32 `CryptProtectData`/`CryptUnprotectData` via ctypes), `config.json` prefs, logging setup (rotating)
-- [ ] `supervisor.py`: elevation check, start/stop sing-box, capture stdout/stderr into ring log, restart backoff 1 s→60 s ×5 then `error`, reap orphan `sing-box.exe`, health = `GET /` on Clash API + optional VM TCP check
-- [ ] `engine.py`: implements `Engine`; state machine; poll `NetworkDetector` every 5 s; on network change: stop → load profile → ruleset → start; pause/resume; force_proxy / never_proxy; `blocked_count()`
-- [ ] config generation merges `config.base.json` + `secrets.json` + `rules/<key>.json` reference + runtime paths
-- [ ] tests: config merge snapshot, supervisor backoff with fake process, engine network-switch state transitions with fakes
+- [x] `client/config.base.json`: tun inbound (ProxyGW, 172.19.0.1/30, mtu 1420, auto_route, strict_route), mixed inbound `127.0.0.1:1081` tag `agent-proxy`, vless+reality outbound `vm`, direct outbound, route rules in §4 order (`sniff` action first), `rule_set` local `rules/<key>.json` tag `blocked`, `final: direct`, `experimental.clash_api` 127.0.0.1:9090 + secret
+- [x] **Deviation:** legacy inbound `sniff*` fields removed in sing-box 1.13+ → `route.rules[0] = {"action":"sniff"}` (override off); validated with real `sing-box check` 1.14.9
+- [x] `config.py`: paths, `secrets.json` DPAPI (win32 `CryptProtectData`/`CryptUnprotectData` via ctypes), `config.json` prefs, logging setup (rotating), `python -m core.config import deploy/vm/credentials.txt` CLI; real machine secrets seeded at `%LOCALAPPDATA%\ProxyGateway\secrets.json` (ip 203.0.113.10:443, sni www.microsoft.com)
+- [x] `supervisor.py`: start/stop sing-box (`client/singbox/sing-box.exe` 1.14.9, gitignored), stdout/stderr to log, pid file, orphan reap, restart backoff 1 s→60 s ×5 then `error`, health = Clash API + VM TCP check cached 5 s, `/connections` parse, injectable process/tcp/http for tests
+- [x] **Deviation (D8):** sing-box 1.14.9 Clash API `PUT /configs` / rule-provider update are no-op stubs (empirically verified: 204, routes unchanged) → `reload()` defaults to `reload_mode="restart"` (re-render + restart in place, <1 s drop); `reload_mode="api"` retained for future upgrade
+- [x] `engine.py`: `EngineImpl` implements `Engine`; state machine (`starting/idle/active/paused/vm-down/error`); poll `NetworkDetector` every 5 s; on network change: stop → load profile → ruleset → start; observer tick 1 s + reset on switch; pause/resume; reload_rules; restart_tunnel; force_proxy / never_proxy; blocked_count; `diagnostics()`; persists `state.json` (`paused`, `last_network_key`, `clean_shutdown`)
+- [x] orchestrator review fix: `manual` added to method vocabulary (`contracts.py`, `store.py`); `force_proxy` stores `method="manual"`, confidence 1.0
+- [x] tests: config merge snapshot, supervisor backoff/reload/health/connections with fake process/http, engine network-switch state transitions and actions with fakes (89 tests in the three files)
+- [ ] `wintun.dll` for TUN mode not placed yet (add to `client/singbox/`, gitignored)
 
 ---
 

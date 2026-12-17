@@ -197,6 +197,15 @@ restart.
 **Reasoning:** One small file + ~150 ms reload keeps every existing connection alive.
 Process restart would drop all sockets on each learned domain.
 
+**Verified deviation (2026-12-17, Lane B):** on pinned sing-box **1.14.9**, `PUT /configs?force=true`
+(and `ruleprovider` update) are no-op stubs in `experimental/clashapi` — returns 204 but routes
+stay on the old rule set (tested with the real binary + source check at tag v1.14.9). The rule
+set is still a local file rewritten per network; `SingBoxSupervisor.reload()` therefore defaults
+to `reload_mode="restart"`: re-render runtime config + restart sing-box in place (brief drop for
+existing flows, typically <1 s; everything else remains direct). `reload_mode="api"` keeps the
+documented request shape for a future sing-box upgrade. Also: legacy inbound `sniff` fields are
+removed in 1.13+; replaced by `route.rules[0] = {"action": "sniff"}` (override off).
+
 ### D9 — DNS: direct by default, poisoning canary kept
 **Decision:** Direct DNS is the default resolver. Hosts known-blocked resolve via DoH
 through the tunnel. On each network change a canary compares router DNS with
@@ -240,7 +249,8 @@ handshakes ≤ 0.5 s — a clean separation with 2× margin.
 TCP connect through and only stalls after reading the ClientHello.
 
 ### D14 — Blocking classification vocabulary
-**Decision:** `Method = clean | ip-blackhole | dns-poisoned | sni-reset | sni-drop | unknown`.
+**Decision:** `Method = clean | ip-blackhole | dns-poisoned | sni-reset | sni-drop | unknown | manual`
+(`manual` added 2026-12-17 for tray "Force-proxy domain" overrides, confidence 1.0).
 On Campus-WiFi the expected method is `sni-drop`. `ip-blackhole` and `dns-poisoned` stay in
 the schema for other networks.
 **Reasoning:** Keep the schema general; the prober's output on this network must be
@@ -367,3 +377,4 @@ no lane copies secrets or SSH keys into the repo.
 | 2026-12-17 | G2 re-verified independently from **home network `Home-WiFi`** (`192.168.50.70/24`, gw `192.168.50.1`): tunnel `ifconfig.me` = `203.0.113.10`; `steamcommunity.com` 200 (0.72 s), `store.steampowered.com` 200 (1.13 s), `launcher.epicgames.com` 200 (0.95 s) via tunnel; direct works there too (home isn't filtered) → second network available for R3 isolation checks |
 | 2026-12-17 | Lane D landed (`core/observer.py`): learning loop with 60 s per-host debounce, LRU candidates (5000), excluded-host filters, `reset()`, `sweep()`; orchestrator review fix: empty `/connections` snapshot is not a reset (lone blocked flow still learned) — explicit `reset()` only |
 | 2026-12-17 | Lane E-shell landed: `TrayController`/`TrayApp` (pystray+Pillow, generated state icons), tkinter dialogs, PowerShell `Register-ScheduledTask` autostart helpers + `deploy/windows/install_task.ps1`, 101 UI tests |
+| 2026-12-17 | Lane B landed: `client/config.base.json` (sniff action migrated from removed inbound `sniff` fields), `core/config.py` (AppPaths, DPAPI secrets, prefs, runtime config, logging, credential import CLI), `core/supervisor.py` (process supervision/backoff/pid-file/orphan reap, Clash API health + `/connections`), `core/engine.py` (EngineImpl state machine + observer integration), 89 tests + `sing-box check` on rendered config. **D8 deviation verified**: sing-box 1.14.9 Clash API reload is a no-op stub → reload = re-render + in-place restart. Orchestrator review fix: added `manual` to the method vocabulary (`contracts`/`store`) and `EngineImpl.force_proxy` records `method="manual"`. Real DPAPI `secrets.json` seeded; `client/singbox/sing-box.exe` 1.14.9 placed (gitignored); `wintun.dll` still to add |
