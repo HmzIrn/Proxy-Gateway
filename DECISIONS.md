@@ -360,3 +360,5 @@ no lane copies secrets or SSH keys into the repo.
 | 2026-12-17 | Wave 0: repo scaffolded, contracts frozen |
 | 2026-12-17 | D7 corrected: BSSID excluded from network key (roaming observed between `…:ae` and `…:eb` APs, same SSID + gateway MAC) |
 | 2026-12-17 | Lane 0 landed: `tools/diagnose.py` reproduces recon (3 CLEAN, 5 SNI_BLOCKED) |
+| 2026-12-17 | Lane C landed: netid/store/prober/ruleset, 185 tests green; live key `dd115d21b63d`; BSSID `…:eb` observed |
+| 2026-12-17 | Host quirk: default `tmp_path` fails (locked `%TEMP%\\pytest-of-<user>`); run pytest with `PYTEST_DEBUG_TEMPROOT` pointed at a writable dir |

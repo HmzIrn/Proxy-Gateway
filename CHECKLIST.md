@@ -101,42 +101,48 @@ OCI CLI: `~/bin/oci.exe`, profile `DEFAULT`, region `me-example-1`.
 
 ---
 
-## Wave 1 · Lane C — Brain core (core/netid.py, store.py, prober.py, ruleset.py)
+## Wave 1 · Lane C — Brain core — **DONE, committed** (185 tests green)
 
 ### C1 — netid.py
-- [ ] Wi-Fi: parse `netsh wlan show interfaces` for SSID + BSSID; handle disconnected / no wlan adapter / non-English locale (fallback: decode by layout, or regex on key names)
-- [ ] Ethernet: gateway IP → MAC via `GetIpNetTable2` (ctypes) or `arp -a`; subnet from adapter prefix; DNS from adapter
-- [ ] `key = sha1(kind|ssid_or_bssid|gateway_mac|subnet)[:12]`
-- [ ] debounce: 2 identical consecutive reads before reporting a change
-- [ ] returns `NetworkId | None` (None when no usable uplink)
-- [ ] tests: fixtures for Campus-WiFi, a home Wi-Fi, an Ethernet, a disconnected sample, a second network with same subnet
-- [ ] run live once on this laptop and assert key inputs match §3 (`Campus-WiFi`, `02:aa:bb:cc:dd:ae`, `02:aa:bb:cc:dd:01`, `10.20.0.0/22`)
+- [x] Wi-Fi: parse `netsh wlan show interfaces` for SSID + BSSID; handles disconnected / no adapter / locale label variants
+- [x] Ethernet: gateway IP → MAC, subnet from prefix, DNS from adapter
+- [x] **key = sha1("wifi|ssid|gateway_mac|subnet")[:12] / sha1("ethernet|gateway_mac|subnet")[:12]** — BSSID excluded (D7 correction); BSSID `…:eb` stored as metadata; live key `dd115d21b63d`
+- [x] debounce: 2 identical consecutive reads before reporting a change
+- [x] returns `NetworkId | None`
+- [x] tests with fixtures (Campus-WiFi `…:ae` and `…:eb`, home Wi-Fi, ethernet, disconnected, same-subnet network)
+- [x] live check on this laptop matches §3/roaming update
 
 ### C2 — store.py
-- [ ] root dir `%LOCALAPPDATA%\ProxyGateway` (overridable for tests)
-- [ ] atomic write (tmp + `os.replace`), UTF-8, `schema: 1`
-- [ ] `load(net)` creates blank profile if absent; if unparseable → quarantine to `networks/corrupt/<key>-<ts>.json`, return blank
-- [ ] `record(key, host, rec)` updates `domains[host]` + `last_seen`
-- [ ] `save(profile)` writes only that key's file
-- [ ] `blocked_hosts(key)` = hosts with `blocked and host not in whitelist`
-- [ ] whitelist add/remove/check; `forget`
-- [ ] **R3 isolation test**: two profiles; mutate one; assert other file's bytes hash unchanged
-- [ ] corrupt-quarantine test; concurrent-write test (two saves don't interleave)
+- [x] root dir `%LOCALAPPDATA%\ProxyGateway` (overridable for tests)
+- [x] atomic write (tmp + `os.replace`), UTF-8, `schema: 1`
+- [x] `load(net)` creates blank profile if absent; if unparseable/schema!=1/key-mismatch → quarantine `networks/corrupt/<key>-<ts>.json`, return blank
+- [x] `record(key, host, rec)` updates `domains[host]` + `last_seen`
+- [x] `save(profile)` writes only that key's file
+- [x] `blocked_hosts(key)` = hosts with `blocked and host not in whitelist`
+- [x] whitelist add/remove/check; `forget`
+- [x] **R3 isolation test**: two profiles; mutate one; other file's bytes hash unchanged
+- [x] corrupt-quarantine test; concurrent-write test
 
 ### C3 — prober.py
-- [ ] async, semaphore 8, direct TLS probe timeout 2.5 s, `ok` requires handshake + ≥1 byte read
-- [ ] proxy probe through `127.0.0.1:1081` (configurable; fake transport in tests)
-- [ ] classification: direct ok → clean; direct fail + proxy ok → `sni-drop` (timeout) / `dns-poisoned` (DNS mismatch) / `ip-blackhole` (tcp fail) / `sni-reset` (reset); both fail → `unknown` with last decision kept
-- [ ] `sweep_stale(key, older_than_s)` re-probes entries past TTL in background
-- [ ] confidence update from counts (smoothing prior), whitelist short-circuit, never probe loopback/private/VM IP
-- [ ] DNS canary: compare system DNS answer vs DoH-through-tunnel for a flagged host
-- [ ] tests with fake transport: table of `(direct verdict, proxy verdict, dns match) → expected DomainRecord`
+- [x] async, semaphore 8, direct TLS probe timeout 2.5 s, `ok` requires handshake + ≥1 byte read
+- [x] proxy probe through `127.0.0.1:1081` (SOCKS5 no-auth, CONNECT by hostname; injectable transport in tests)
+- [x] classification: direct ok → clean; direct fail + proxy ok → `sni-drop` (timeout / tls_error after connect) / `ip-blackhole` (tcp unreachable) / `sni-reset` (reset); both fail → `unknown` with last decision kept
+- [x] `sweep_stale(key, older_than_s)` re-probes stale blocked hosts, merges counters/confidence via `merge_record`
+- [x] confidence `(direct_fail+1)/(direct_fail+direct_ok+2)` when blocked, `(direct_ok+1)/(…+2)` otherwise; whitelist short-circuit; never probes loopback/private/VM IP
+- [x] DNS canary hook (`tunnel_dns_resolver`); **production DNS-poisoned detection still needs the resolver wired in Wave 2** (see deviation)
+- [x] tests with fake transport: `(direct verdict, proxy verdict) → expected DomainRecord` table
 
 ### C4 — ruleset.py
-- [ ] `write(key, blocked)` → `rules/<key>.json` `{"version":1,"rules":[{"domain_suffix":[...]}]}`
-- [ ] normalise (lowercase, strip trailing dot), dedupe, sort deterministically
-- [ ] atomic write; returns `Path`
-- [ ] tests: empty set → empty rules array; determinism (same input → identical bytes); special chars rejected
+- [x] `write(key, blocked)` → `rules/<key>.json` `{"version":1,"rules":[{"domain_suffix":[...]}]}`
+- [x] normalise (lowercase, strip trailing dot), dedupe, sort deterministically, skip invalid
+- [x] atomic write; returns `Path`; unsafe `net_key` raises
+- [x] tests: empty set → empty array; determinism (identical bytes); normalisation; traversal-safe key
+
+**Lane C notes for Wave 2:**
+- `Store(root=None, *, clock=None)`; `record`/`forget` require the profile to be loaded/on disk (`KeyError` otherwise) — call `load()` first.
+- `Prober(store=None, transport=None, *, max_concurrency=8, deny_hosts=None, tunnel_dns_resolver=None, …)`; `DefaultProbeTransport(proxy_host, proxy_port=1081, …)`; `merge_record(previous, result)`.
+- `RuleSetWriter(root=None)`; `NetworkDetector(source=None, *, required_samples=2)`; default source is `WindowsSource`.
+- Host `tmp_path` is broken under the default temp root (stale locked `pytest-of-<user>`): run pytest with `PYTEST_DEBUG_TEMPROOT=<writable dir>` or avoid `tmp_path`.
 
 ---
 

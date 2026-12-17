@@ -43,3 +43,9 @@ pytest
 ```
 
 Full build steps and ownership rules live in `CHECKLIST.md` and `DECISIONS.md` §8.
+
+## Troubleshooting
+
+- `pytest` errors with `Access is denied` on `…\pytest-of-<user>`: the default temp
+  directory is locked on this machine. Run pytest with a writable base, e.g.
+  `$env:PYTEST_DEBUG_TEMPROOT = "$env:TEMP\opencode\pytest-tmp"; pytest`.
