@@ -153,15 +153,16 @@ OCI CLI: `~/bin/oci.exe`, profile `DEFAULT`, region `me-example-1`.
 
 ---
 
-## Wave 2 · Lane D — Learning loop (core/observer.py)
+## Wave 2 · Lane D — Learning loop (core/observer.py) — **DONE, committed** (28 tests)
 
-- [ ] poll `GET /connections` every 1 s (Clash API client with bearer secret, injectable for tests)
-- [ ] track per id: host, chains, download, upload, start
-- [ ] suspect when connection disappears with `download == 0 and duration > 2 s` (or `< 1 s`)
-- [ ] debounce 60 s per host; skip loopback/private/VM IP/whitelisted
-- [ ] on suspect: `probe(host)` → if direct failed and proxy ok → `store.record`, `ruleset.write`, `controller.reload()`, log before/after chains at INFO
-- [ ] LRU candidate list of seen hosts (cap 5000) for post-network-change sweeps
-- [ ] tests with fake controller/store/prober: failure → learned in one cycle; working direct traffic never triggers; debounce works; never learns excluded hosts
+- [x] poll `GET /connections` every 1 s (Clash API client with bearer secret, injectable for tests)
+- [x] track per id: host, chains, download, upload, start
+- [x] suspect when connection disappears with `download == 0 and duration > 2 s` (or `< 1 s`)
+- [x] debounce 60 s per host; skip loopback/private/VM IP/whitelisted
+- [x] on suspect: `probe(host)` → if direct failed and proxy ok → `store.record`, `ruleset.write`, `controller.reload()`, log before/after chains at INFO
+- [x] LRU candidate list of seen hosts (cap 5000) for post-network-change sweeps
+- [x] tests with fake controller/store/prober: failure → learned in one cycle; working direct traffic never triggers; debounce works; never learns excluded hosts
+- [x] review fix (orchestrator): removed "empty snapshot = reset" shortcut so a lone blocked connection that times out and leaves `/connections` empty is still learned; explicit `observer.reset()` (Engine on network switch / controller stop-start) is the only reset. Also `sweep(older_than_s)` wrapper over `prober.sweep_stale`.
 
 ---
 
@@ -178,10 +179,10 @@ OCI CLI: `~/bin/oci.exe`, profile `DEFAULT`, region `me-example-1`.
 
 ## Wave 2 · Lane E-shell → Wave 3 · E-final — UI & packaging
 
-- [ ] `ui/tray.py`: pystray icon per `EngineState`, tooltip network label + rule count
-- [ ] menu: Pause/Resume, Force-proxy domain…, Never proxy domain…, Open records folder, Reload rules, Restart tunnel, Copy diagnostics, Exit
-- [ ] `ui/dialogs.py`: tkinter domain input + confirm
-- [ ] `ui/autostart.py` + `deploy/windows/install_task.ps1`: scheduled task at logon, highest privileges, working dir, restart-on-failure
+Wave 2 shell **done & committed** (101 UI tests): `TrayApp`/`TrayController` driven only through the `Engine` protocol, generated 64px state-coloured icons (active/idle/learning/paused/starting/vm-down/error), menu (status, Pause/Resume, Force-proxy…, Never proxy…, Open records, Reload rules, Restart tunnel, Copy diagnostics, Exit), tkinter dialogs, Task Scheduler autostart (`Register-ScheduledTask`, logon, RunLevel Highest, restart 3×/1 min, no time limit, IgnoreNew) + `deploy/windows/install_task.ps1` (`-ExePath`, `-Args`, `-User`, `-Uninstall`, `-WhatIf`).
+
+Wave 3 (E-final) still open:
+
 - [ ] single-instance mutex
 - [ ] PyInstaller spec: onefile, noconsole, bundle `sing-box.exe` + `wintun.dll`, icon
 - [ ] smoke: build, run, tray appears, pause toggles state, exit cleans up sing-box
