@@ -6,6 +6,7 @@ everything else stays on the native network path.
 
 - **Design & reasoning:** [`DECISIONS.md`](DECISIONS.md)
 - **Build checklist:** [`CHECKLIST.md`](CHECKLIST.md)
+- **Learning guide, architecture and current status:** [`docs/IMPLEMENTATION_GUIDE.md`](docs/IMPLEMENTATION_GUIDE.md)
 
 ## Architecture in one paragraph
 
