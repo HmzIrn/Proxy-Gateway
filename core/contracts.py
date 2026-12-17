@@ -21,7 +21,7 @@ Verdict = str  # Literal["ok", "timeout", "reset", "dns_bad", "tls_error", "unre
 #   ip-blackhole direct TCP connect fails/timeouts, proxy works
 #   dns-poisoned router DNS answer disagrees with DoH-through-tunnel, proxy works
 #   unknown      both direct and proxy fail
-Method = str  # Literal["clean", "sni-drop", "sni-reset", "ip-blackhole", "dns-poisoned", "unknown"]
+Method = str  # Literal["clean", "sni-drop", "sni-reset", "ip-blackhole", "dns-poisoned", "unknown", "manual"]
 
 EngineState = str  # Literal["starting", "idle", "learning", "active", "paused", "vm-down", "error"]
 

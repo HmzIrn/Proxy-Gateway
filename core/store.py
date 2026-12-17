@@ -32,7 +32,15 @@ logger = logging.getLogger(__name__)
 
 SCHEMA_VERSION = 1
 _KEY_RE = re.compile(r"^[A-Za-z0-9._-]{1,128}$")
-_VALID_METHODS = {"clean", "ip-blackhole", "dns-poisoned", "sni-reset", "sni-drop", "unknown"}
+_VALID_METHODS = {
+    "clean",
+    "ip-blackhole",
+    "dns-poisoned",
+    "sni-reset",
+    "sni-drop",
+    "unknown",
+    "manual",
+}
 
 
 def utc_now_iso() -> str:
