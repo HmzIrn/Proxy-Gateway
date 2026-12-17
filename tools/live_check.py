@@ -35,6 +35,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from core.config import AppPaths, load_state, setup_logging  # noqa: E402
+from core.store import Store  # noqa: E402
 from main import build_engine  # noqa: E402
 
 TEST_HOST = "ifconfig.me"
@@ -119,11 +120,11 @@ def main() -> int:
     engine = build_engine(paths)
     try:
         engine.start()
-        deadline = time.time() + 25.0
+        deadline = time.time() + 60.0
         while time.time() < deadline:
             net = engine.current_network()
             diag = engine.diagnostics()
-            if net is not None and diag.get("controller_started") and diag.get("sing_box_state") in ("running", "restarting"):
+            if net is not None and diag.get("controller_started") and diag.get("sing_box_state") == "running":
                 break
             time.sleep(0.5)
         time.sleep(1.5)
@@ -159,6 +160,7 @@ def main() -> int:
         check("never_proxy_routes_direct", rc == 0 and bool(out) and out != "203.0.113.10", {"rc": rc, "ip": out})
 
         # 7) observer tick on unfiltered network learns nothing
+        net = engine.current_network()
         if net is not None:
             observer = engine._get_observer()
             if observer is not None:
@@ -166,14 +168,16 @@ def main() -> int:
                 report["observer_tick_learned"] = learned
                 check("observer_no_false_learn", learned == [], learned)
 
-        # 8) cleanup temp record
+        # 8) cleanup temp record (re-read a fresh Store so we see disk state)
+        net = engine.current_network()
         if net is not None:
             key = net.key
-            engine._store.forget(key, TEST_HOST)
-            engine._store.remove_whitelist(key, TEST_HOST)
+            cleanup_store = Store(paths.root)
+            cleanup_store.forget(key, TEST_HOST)
+            cleanup_store.remove_whitelist(key, TEST_HOST)
             engine.reload_rules()
             time.sleep(2.0)
-            prof = engine._store.load(net)
+            prof = cleanup_store.load(net)
             check("cleanup_record_removed", TEST_HOST not in prof.domains and TEST_HOST not in prof.whitelist)
             report["profile_domains"] = sorted(prof.domains)
     finally:

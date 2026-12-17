@@ -496,6 +496,56 @@ def test_windows_source_falls_back_to_ipconfig_and_arp() -> None:
     assert net.key == LIVE_KEY
 
 
+def test_windows_source_resolves_stale_arp_by_priming_ping() -> None:
+    """A stale/empty ARP entry must not yield a MAC-less (different) network key."""
+
+    import json
+
+    from core.netid import WindowsSource
+
+    payload = json.dumps(
+        {
+            "gateway": LIVE_GATEWAY,
+            "interface_name": "WiFi",
+            "local_ip": LIVE_LOCAL_IP,
+            "prefix_len": 22,
+            "dns": ["10.20.0.53", "8.8.8.8"],
+            "gateway_mac": None,
+        }
+    )
+    calls: list[list[str]] = []
+    state = {"pinged": False}
+
+    def runner(argv: object) -> str | None:
+        args = list(argv)  # type: ignore[arg-type]
+        calls.append(args)
+        if args and args[0] == "powershell":
+            return payload
+        if args[:2] == ["netsh", "wlan"]:
+            return NETSH_CONNECTED
+        if args[:2] == ["arp", "-a"]:
+            return ARP_GATEWAY if state["pinged"] else ""
+        if args and args[0] == "ping":
+            assert args[-1] == LIVE_GATEWAY
+            state["pinged"] = True
+            return ""
+        return None
+
+    source = WindowsSource(runner=runner)
+    raw = source.read()
+    assert raw.gateway_mac == LIVE_GATEWAY_MAC
+    assert any(args[0] == "ping" for args in calls)
+    assert build_network_id(raw).key == LIVE_KEY  # type: ignore[union-attr]
+
+    # Once learned, the MAC is cached for the source instance even if a later
+    # read still sees an empty ARP table (no second ping needed).
+    state["pinged"] = False
+    calls.clear()
+    raw2 = source.read()
+    assert raw2.gateway_mac == LIVE_GATEWAY_MAC
+    assert not any(args[0] == "ping" for args in calls)
+
+
 def test_windows_source_disconnected_wlan_attaches_no_ssid() -> None:
     import json
 

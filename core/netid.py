@@ -508,6 +508,30 @@ class WindowsSource:
 
     def __init__(self, runner: Callable[[Sequence[str]], str | None] | None = None) -> None:
         self._run = runner or _run_command
+        self._mac_cache: dict[str, str] = {}
+
+    def _resolve_mac(self, gateway_ip: str | None) -> str | None:
+        """Gateway MAC via ``arp -a``; prime a stale ARP entry with one ping.
+
+        ARP entries for an idle IPv4 gateway can go stale (especially on an
+        IPv6-active network), which would otherwise make ``gateway_mac`` null
+        and yield a different network key.  A single 500 ms ping refreshes the
+        neighbour cache; the last successfully resolved MAC per gateway IP is
+        also cached for this source instance.
+        """
+
+        ip = normalize_ip(gateway_ip)
+        if ip is None:
+            return None
+        mac = parse_arp_gateway(self._run(["arp", "-a", ip]) or "", ip)
+        if mac is None and ip not in self._mac_cache:
+            # Best effort: refresh the ARP entry by sending one tiny IPv4 packet.
+            self._run(["ping", "-n", "1", "-w", "500", ip])
+            mac = parse_arp_gateway(self._run(["arp", "-a", ip]) or "", ip)
+        if mac is not None:
+            self._mac_cache[ip] = mac
+            return mac
+        return self._mac_cache.get(ip)
 
     def __call__(self) -> RawNetInfo:
         """Allow a :class:`WindowsSource` instance to be used as a source callable."""
@@ -522,8 +546,7 @@ class WindowsSource:
             logger.debug("PowerShell route query failed; falling back to ipconfig")
             raw = parse_ipconfig(self._run(_IPCONFIG_ARGS) or "")
             if raw.gateway_ip:
-                arp_text = self._run(["arp", "-a", raw.gateway_ip]) or ""
-                mac = parse_arp_gateway(arp_text, raw.gateway_ip)
+                mac = self._resolve_mac(raw.gateway_ip)
                 if mac:
                     raw = replace(raw, gateway_mac=mac)
 
@@ -557,8 +580,9 @@ class WindowsSource:
         gateway_mac = normalize_mac(payload.get("gateway_mac"))
         gateway_ip = normalize_ip(payload.get("gateway"))
         if gateway_mac is None and gateway_ip:
-            arp_text = self._run(["arp", "-a", gateway_ip]) or ""
-            gateway_mac = parse_arp_gateway(arp_text, gateway_ip)
+            gateway_mac = self._resolve_mac(gateway_ip)
+        elif gateway_mac is not None and gateway_ip:
+            self._mac_cache[gateway_ip] = gateway_mac
 
         name = payload.get("interface_name") or payload.get("interface_desc")
         return RawNetInfo(
