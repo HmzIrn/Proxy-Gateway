@@ -1,0 +1,218 @@
+# CHECKLIST.md — Proxy Gateway build checklist
+
+**Design & reasoning:** `DECISIONS.md`
+**Legend:** `[ ]` open · `[x]` done · **Lane** = responsible agent · **Gate** = must be green before dependents start
+
+---
+
+## Wave 0 — Orchestrator setup
+
+- [x] `DECISIONS.md` written (decisions D1–D14 + reasoning + recon facts)
+- [x] `CHECKLIST.md` written (this file)
+- [ ] `git init`, `core.autocrlf=input`, initial commit
+- [ ] `.gitignore` (venv, `__pycache__`, `client/singbox/`, `**/credentials*`, `*.key`, `.env`)
+- [ ] `.editorconfig`, `pyproject.toml`, `requirements.txt`, `README.md` (run + architecture stub)
+- [ ] `core/__init__.py`
+- [ ] `core/contracts.py` frozen (NetworkId, DomainRecord, NetworkProfile, ProbeResult, ConnSnapshot, Health, Verdict, Method incl. `sni-drop`, EngineState, Protocols: NetworkDetector, Store, Prober, RuleSetWriter, SingBoxController, Engine)
+- [ ] `tests/fakes.py`: FakeStore, FakeProber, FakeRuleSetWriter, FakeSingBox, FakeDetector, FakeClock
+- [ ] `tests/test_contracts.py` passes with fakes (gate **G1**)
+- [ ] `~/.ssh/config` alias `tunnel-vm` → `ubuntu@203.0.113.10`, `IdentityFile ~/.ssh/id_ed25519`, `IdentitiesOnly yes`, `ServerAliveInterval 30`
+- [ ] confirm `ssh tunnel-vm true` works; key never copied into repo
+- [ ] dispatch Wave 1 lanes A, C, 0 with this file + `DECISIONS.md` + contracts
+- [ ] commit lane results after review
+
+## Gate G1
+
+- [ ] every lane has a passing stub test built on `tests/fakes.py`
+- [ ] `pytest` green from repo root
+
+---
+
+## Wave 1 · Lane A — Oracle VM (deploy/vm/)
+
+VM: `ubuntu@203.0.113.10` (alias `tunnel-vm`), Ubuntu 22.04 x86_64, 956 MB RAM.
+OCI CLI: `~/bin/oci.exe`, profile `DEFAULT`, region `me-example-1`.
+
+### A1 — Open TCP 443 at both layers
+
+- [ ] snapshot current security list rules via
+  `oci network security-list get --security-list-id <SECLIST_OCID> --output json`
+- [ ] add ingress rule: source `0.0.0.0/0`, protocol `6` (TCP), destination port range `443-443`, stateless false — **keep the existing TCP 22 and ICMP rules** (update replaces the list)
+- [ ] confirm via `oci network security-list get`
+- [ ] on VM: insert `-I INPUT 1 -p tcp --dport 443 -m state --state NEW -j ACCEPT` above the `REJECT`
+- [ ] persist iptables (`apt-get install -y iptables-persistent && netfilter-persistent save`)
+- [ ] from this laptop (Campus-WiFi): `nc -vz 203.0.113.10 443` succeeds — **if timeout, try 8443 and record**
+
+### A2 — Host prep + sing-box
+
+- [ ] `apt update && apt upgrade -y`; install `curl ca-certificates`
+- [ ] `sysctl`: `net.core.default_qdisc=fq`, `net.ipv4.tcp_congestion_control=bbr`, persist in `/etc/sysctl.d/99-proxy.conf`
+- [ ] verify `sysctl net.ipv4.tcp_congestion_control` = bbr
+- [ ] optional: disable rpcbind/port 111 (`systemctl disable --now rpcbind`) — not required
+- [ ] install sing-box from official repo (or pinned release tarball, x86_64) — record version in `deploy/vm/README` / handoff
+- [ ] `sing-box version` works
+
+### A3 — Reality server config + systemd
+
+- [ ] `sing-box generate reality-keypair` → private + public key
+- [ ] `sing-box generate uuid` → UUID
+- [ ] random `short_id` (8 hex chars)
+- [ ] pick `handshake.server` from hosts verified CLEAN on Campus-WiFi (§3): `www.microsoft.com`; alternates `www.cloudflare.com`, `www.google.com`
+- [ ] render `server.json` from `server.json.tpl`: `vless` inbound `:443`, `flow: xtls-rprx-vision`, `tls.reality` enabled, `handshake.server`, `server_names` = [that sni], `short_id`, `private_key`; `sniff` not needed on server
+- [ ] systemd unit `sing-box.service`: `ExecStart=/usr/local/bin/sing-box run -c /etc/sing-box/config.json`, `Restart=on-failure`, `RestartSec=3`, `CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_BIND_SERVICE`, `NoNewPrivileges=true`
+- [ ] `systemctl enable --now sing-box`; `journalctl -u sing-box -n 20` clean
+- [ ] `ss -tlnp` shows `:443` listener
+- [ ] `sing-box check -c /etc/sing-box/config.json` passes
+
+### A4 — Verification (gate G2 — **from Campus-WiFi**)
+
+- [ ] `nc -vz 203.0.113.10 443` → succeeded
+- [ ] `deploy/vm/credentials.txt` (gitignored) written with: ip, port, uuid, public_key, short_id, sni, sing-box version
+- [ ] using a throwaway sing-box client config (not the app yet): outbound vless+reality → `collision` check
+- [ ] load `https://ifconfig.me` through it → returns `203.0.113.10`
+- [ ] load `https://store.epicgames.com` through a SOCKS inbound of that throwaway client → real store page
+- [ ] control: direct `https://store.epicgames.com` from this network still hangs
+- [ ] record measured tunnel latency & rough throughput in handoff
+
+### A5 — Hardening + docs
+
+- [ ] `/etc/ssh/sshd_config.d/`: `PasswordAuthentication no`, `PermitRootLogin no`; `systemctl reload ssh`
+- [ ] `fail2ban` installed and enabled
+- [ ] `deploy/vm/setup.sh` idempotent script reproducing A1–A3 (VCN step optional/flagged)
+- [ ] `deploy/vm/server.json.tpl`
+- [ ] `deploy/vm/hardening.md`
+- [ ] `deploy/vm/README.md`: how to reprovision from scratch, collect credentials, rotate keys/UUID, open firewall
+
+**A handoff must include:** sing-box version, credentials path, port actually used, public key, short_id, SNI, tunnel RTT, G2 results.
+
+---
+
+## Wave 1 · Lane 0 — `tools/diagnose.py`
+
+- [ ] prints current `NetworkId` (ssid/bssid/gw mac/subnet/dns) — may use `core/netid.py` once Lane C lands, or inline + flag
+- [ ] seed list: 3 controls + `steamcommunity.com`, `store.steampowered.com`, `api.steampowered.com`, `store.epicgames.com`, plus `--hosts` arg
+- [ ] per host: system DNS resolve, DoH resolve (dns.google), direct TLS handshake + first byte with **2.5 s** timeout, optional `--proxy socks5h://127.0.0.1:1081`
+- [ ] verdict per host: `CLEAN` / `SNI_BLOCKED` / `IP_BLOCKED` / `DNS_POISONED` / `UNKNOWN`
+- [ ] markdown table output; `--json` for tests
+- [ ] unit tests with a fake probe layer (no real network in pytest)
+- [ ] run on Campus-WiFi against `DECISIONS.md` §3: reproduces SNI_BLOCKED for the 8 blocked hosts and CLEAN for controls
+
+---
+
+## Wave 1 · Lane C — Brain core (core/netid.py, store.py, prober.py, ruleset.py)
+
+### C1 — netid.py
+- [ ] Wi-Fi: parse `netsh wlan show interfaces` for SSID + BSSID; handle disconnected / no wlan adapter / non-English locale (fallback: decode by layout, or regex on key names)
+- [ ] Ethernet: gateway IP → MAC via `GetIpNetTable2` (ctypes) or `arp -a`; subnet from adapter prefix; DNS from adapter
+- [ ] `key = sha1(kind|ssid_or_bssid|gateway_mac|subnet)[:12]`
+- [ ] debounce: 2 identical consecutive reads before reporting a change
+- [ ] returns `NetworkId | None` (None when no usable uplink)
+- [ ] tests: fixtures for Campus-WiFi, a home Wi-Fi, an Ethernet, a disconnected sample, a second network with same subnet
+- [ ] run live once on this laptop and assert key inputs match §3 (`Campus-WiFi`, `02:aa:bb:cc:dd:ae`, `02:aa:bb:cc:dd:01`, `10.20.0.0/22`)
+
+### C2 — store.py
+- [ ] root dir `%LOCALAPPDATA%\ProxyGateway` (overridable for tests)
+- [ ] atomic write (tmp + `os.replace`), UTF-8, `schema: 1`
+- [ ] `load(net)` creates blank profile if absent; if unparseable → quarantine to `networks/corrupt/<key>-<ts>.json`, return blank
+- [ ] `record(key, host, rec)` updates `domains[host]` + `last_seen`
+- [ ] `save(profile)` writes only that key's file
+- [ ] `blocked_hosts(key)` = hosts with `blocked and host not in whitelist`
+- [ ] whitelist add/remove/check; `forget`
+- [ ] **R3 isolation test**: two profiles; mutate one; assert other file's bytes hash unchanged
+- [ ] corrupt-quarantine test; concurrent-write test (two saves don't interleave)
+
+### C3 — prober.py
+- [ ] async, semaphore 8, direct TLS probe timeout 2.5 s, `ok` requires handshake + ≥1 byte read
+- [ ] proxy probe through `127.0.0.1:1081` (configurable; fake transport in tests)
+- [ ] classification: direct ok → clean; direct fail + proxy ok → `sni-drop` (timeout) / `dns-poisoned` (DNS mismatch) / `ip-blackhole` (tcp fail) / `sni-reset` (reset); both fail → `unknown` with last decision kept
+- [ ] `sweep_stale(key, older_than_s)` re-probes entries past TTL in background
+- [ ] confidence update from counts (smoothing prior), whitelist short-circuit, never probe loopback/private/VM IP
+- [ ] DNS canary: compare system DNS answer vs DoH-through-tunnel for a flagged host
+- [ ] tests with fake transport: table of `(direct verdict, proxy verdict, dns match) → expected DomainRecord`
+
+### C4 — ruleset.py
+- [ ] `write(key, blocked)` → `rules/<key>.json` `{"version":1,"rules":[{"domain_suffix":[...]}]}`
+- [ ] normalise (lowercase, strip trailing dot), dedupe, sort deterministically
+- [ ] atomic write; returns `Path`
+- [ ] tests: empty set → empty rules array; determinism (same input → identical bytes); special chars rejected
+
+---
+
+## Wave 2 · Lane D — Learning loop (core/observer.py)
+
+- [ ] poll `GET /connections` every 1 s (Clash API client with bearer secret, injectable for tests)
+- [ ] track per id: host, chains, download, upload, start
+- [ ] suspect when connection disappears with `download == 0 and duration > 2 s` (or `< 1 s`)
+- [ ] debounce 60 s per host; skip loopback/private/VM IP/whitelisted
+- [ ] on suspect: `probe(host)` → if direct failed and proxy ok → `store.record`, `ruleset.write`, `controller.reload()`, log before/after chains at INFO
+- [ ] LRU candidate list of seen hosts (cap 5000) for post-network-change sweeps
+- [ ] tests with fake controller/store/prober: failure → learned in one cycle; working direct traffic never triggers; debounce works; never learns excluded hosts
+
+---
+
+## Wave 2 · Lane B — Client data plane (core/config.py, supervisor.py, engine.py, client/)
+
+- [ ] `client/config.base.json`: tun inbound (ProxyGW, 172.19.0.1/30, mtu 1420, auto_route, strict_route, sniff), mixed inbound `127.0.0.1:1081` tag `agent-proxy`, vless+reality outbound `vm`, direct outbound, route rules in the exact §4 order, `rule_set` local `rules/<key>.json` tag `blocked`, `final: direct`, `experimental.clash_api` 127.0.0.1:9090 + secret
+- [ ] `config.py`: paths, `secrets.json` DPAPI (win32 `CryptProtectData`/`CryptUnprotectData` via ctypes), `config.json` prefs, logging setup (rotating)
+- [ ] `supervisor.py`: elevation check, start/stop sing-box, capture stdout/stderr into ring log, restart backoff 1 s→60 s ×5 then `error`, reap orphan `sing-box.exe`, health = `GET /` on Clash API + optional VM TCP check
+- [ ] `engine.py`: implements `Engine`; state machine; poll `NetworkDetector` every 5 s; on network change: stop → load profile → ruleset → start; pause/resume; force_proxy / never_proxy; `blocked_count()`
+- [ ] config generation merges `config.base.json` + `secrets.json` + `rules/<key>.json` reference + runtime paths
+- [ ] tests: config merge snapshot, supervisor backoff with fake process, engine network-switch state transitions with fakes
+
+---
+
+## Wave 2 · Lane E-shell → Wave 3 · E-final — UI & packaging
+
+- [ ] `ui/tray.py`: pystray icon per `EngineState`, tooltip network label + rule count
+- [ ] menu: Pause/Resume, Force-proxy domain…, Never proxy domain…, Open records folder, Reload rules, Restart tunnel, Copy diagnostics, Exit
+- [ ] `ui/dialogs.py`: tkinter domain input + confirm
+- [ ] `ui/autostart.py` + `deploy/windows/install_task.ps1`: scheduled task at logon, highest privileges, working dir, restart-on-failure
+- [ ] single-instance mutex
+- [ ] PyInstaller spec: onefile, noconsole, bundle `sing-box.exe` + `wintun.dll`, icon
+- [ ] smoke: build, run, tray appears, pause toggles state, exit cleans up sing-box
+
+---
+
+## Wave 3 · Lane F — QA (tests/integration/)
+
+- [ ] matrix rows 1–12 from `DECISIONS.md`/plan, run on Campus-WiFi + one other network
+- [ ] row 1: unblocked site shows `chains: ["direct"]`
+- [ ] row 2/3: first visit to `steamcommunity.com` fails once, retry loads; second visit direct to `vm` chain
+- [ ] row 4: Steam login + store + game download (CDN stays direct)
+- [ ] row 5/6: phone hotspot profile separate; returning to Campus-WiFi works instantly
+- [ ] row 7: two networks with same subnet get different keys
+- [ ] row 8: stop VM (or block) → tray `vm-down`, unblocked sites unaffected
+- [ ] row 9: reboot → no UAC, tray up, rules intact
+- [ ] row 10: corrupt a profile by hand → quarantined, no crash
+- [ ] row 11: 30 min idle → memory/CPU within limits
+- [ ] row 12: `diagnose.py` reproduces recon verdict
+
+---
+
+## Gate G2 — after Lane A (repeat verbatim in build log)
+
+- [ ] `nc -vz 203.0.113.10 443` from Campus-WiFi succeeds
+- [ ] throwaway sing-box client + `credentials.txt` → `https://ifconfig.me` = `203.0.113.10`
+- [ ] `https://store.epicgames.com` loads through that client
+- [ ] direct `store.epicgames.com` still hangs
+
+## Gate G4 — after Lanes B/C/D
+
+- [ ] fresh profile + visit a blocked host → fails once → retry works → `networks/<key>.json` contains it with `method: sni-drop`
+- [ ] `rules/<key>.json` contains the host; Clash API shows `chains: ["vm"]` on the next connection
+- [ ] unblocked host stays `direct`
+
+## Gate G6 — after Lane F
+
+- [ ] validation matrix rows 1–12 green (documented with evidence)
+- [ ] `diagnose.py`, `pytest`, and a cold reboot all pass
+
+---
+
+## Cross-cutting definition of done (every lane)
+
+- [ ] only touched owned files (see `DECISIONS.md` §8)
+- [ ] `pytest tests/ -q` green; no test touches the real network
+- [ ] no secrets, keys, credentials, or `credentials.txt` committed / in repo
+- [ ] handoff report filled (LANE / STATUS / FILES / TESTS / CONTRACTS / DEVIATIONS / BLOCKER / NEXT)
+- [ ] orchestrator reviewed diff and committed

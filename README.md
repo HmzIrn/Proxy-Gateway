@@ -1,0 +1,45 @@
+# Proxy Gateway
+
+Per-network selective proxy gateway for Windows. Sites blocked by the local router
+(SNI-filtered) are learned automatically and routed through a free Oracle Cloud VM;
+everything else stays on the native network path.
+
+- **Design & reasoning:** [`DECISIONS.md`](DECISIONS.md)
+- **Build checklist:** [`CHECKLIST.md`](CHECKLIST.md)
+
+## Architecture in one paragraph
+
+`sing-box` (TUN mode) captures all traffic and routes it by rule: known-blocked domains go
+out a VLESS + Reality tunnel to the Oracle VM, everything else goes `direct`. A Python
+background app observes sing-box's connection table, probes suspected failures direct vs.
+through the proxy, records confirmed blocked hosts in a **per-network** profile, regenerates
+the rule set, and hot-reloads sing-box. A tray icon exposes state and manual controls.
+
+## Requirements
+
+- Windows 10/11, Python 3.12
+- Admin rights (TUN adapter)
+- Oracle VM `Tunnel` at `203.0.113.10` (see `DECISIONS.md` §3)
+
+## Repository layout
+
+```
+core/       agent logic: contracts (frozen), netid, store, prober, ruleset, observer, supervisor, engine
+client/     sing-box config template + bundled binary/wintun (gitignored)
+ui/         tray + dialogs + autostart
+deploy/     deploy/vm (Oracle VM) and deploy/windows (install_task.ps1)
+tools/      diagnose.py — network blocking classifier
+tests/      unit + integration tests, fakes
+```
+
+## Setup
+
+```powershell
+git init
+py -3.12 -m venv .venv
+.venv\Scripts\activate
+pip install -r requirements.txt
+pytest
+```
+
+Full build steps and ownership rules live in `CHECKLIST.md` and `DECISIONS.md` §8.

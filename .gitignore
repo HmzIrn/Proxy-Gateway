@@ -1,0 +1,29 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+build/
+dist/
+*.spec.bak
+
+# Runtime / bundled binaries fetched at setup
+client/singbox/
+client/*.exe
+*.dll
+
+# Secrets & credentials — never commit
+**/credentials*
+*.key
+*.pem
+secrets.json
+.env
+
+# Local artifacts
+*.log
+logs/
+tmp/
