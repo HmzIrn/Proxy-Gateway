@@ -67,9 +67,26 @@ _NETSH_WLAN_ARGS = ["netsh", "wlan", "show", "interfaces"]
 _IPCONFIG_ARGS = ["ipconfig", "/all"]
 _POWERSHELL_ARGS = ["powershell", "-NoProfile", "-NonInteractive", "-Command"]
 
+#: Interface name of the agent's own sing-box TUN adapter (client/config.base.json).
+TUN_INTERFACE_NAME = "ProxyGW"
+_TUN_INTERFACE_HINTS = ("proxygw", "sing-box", "singbox", "wintun")
+
+
+def _is_tun_adapter(*names: str | None) -> bool:
+    """True when any name/description refers to the agent's own TUN adapter."""
+
+    haystack = " ".join(str(name) for name in names if name).lower()
+    return any(hint in haystack for hint in _TUN_INTERFACE_HINTS)
+
+
 _POWERSHELL_SCRIPT = r"""
 $ErrorActionPreference = 'SilentlyContinue'
 $route = Get-NetRoute -DestinationPrefix '0.0.0.0/0' -AddressFamily IPv4 |
+    Where-Object {
+        $_.InterfaceAlias -ne 'ProxyGW' -and
+        $_.InterfaceAlias -notlike '*sing-box*' -and
+        $_.InterfaceAlias -notlike '*wintun*'
+    } |
     Sort-Object RouteMetric, InterfaceMetric | Select-Object -First 1
 if ($null -eq $route) { Write-Output 'null'; exit }
 $idx = $route.InterfaceIndex
@@ -385,7 +402,7 @@ def parse_ipconfig(text: str) -> RawNetInfo:
                             gateway = dotted[index + 1]
                         break
 
-        if not local_ip:
+        if not local_ip or _is_tun_adapter(header, description):
             continue
 
         prefix_len = _prefix_from_mask(mask)
@@ -541,6 +558,10 @@ class WindowsSource:
     def read(self) -> RawNetInfo:
         wlan = parse_netsh_wlan(self._run(_NETSH_WLAN_ARGS) or "")
         raw = self._read_powershell()
+        if raw is not None and _is_tun_adapter(raw.interface):
+            # The agent's own TUN adapter must never masquerade as the uplink.
+            logger.debug("ignoring own tunnel adapter %r as default route", raw.interface)
+            raw = None
 
         if raw is None:
             logger.debug("PowerShell route query failed; falling back to ipconfig")
@@ -551,8 +572,9 @@ class WindowsSource:
                     raw = replace(raw, gateway_mac=mac)
 
         kind = "wifi" if _is_wireless_interface(raw, wlan) else "ethernet"
-        if not wlan.connected:
-            # Keep the physical kind, but never attach a stale SSID/BSSID.
+        if not wlan.connected or kind != "wifi":
+            # Keep the physical kind, but never attach a stale/mismatched SSID/BSSID
+            # (e.g. Wi-Fi associated while the default route is Ethernet).
             return replace(raw, kind=kind, ssid=None, bssid=None)
         return replace(raw, kind=kind, ssid=wlan.ssid, bssid=wlan.bssid)
 

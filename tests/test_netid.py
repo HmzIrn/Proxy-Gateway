@@ -546,6 +546,76 @@ def test_windows_source_resolves_stale_arp_by_priming_ping() -> None:
     assert not any(args[0] == "ping" for args in calls)
 
 
+def test_tun_adapter_is_ignored_as_default_route() -> None:
+    """Once sing-box creates ProxyGW, netid must keep the physical uplink."""
+
+    import json
+
+    from core.netid import (
+        _POWERSHELL_SCRIPT,
+        WindowsSource,
+        parse_ipconfig,
+    )
+
+    # The PowerShell route query must exclude the agent's own tunnel adapter.
+    assert "$_.InterfaceAlias -ne 'ProxyGW'" in _POWERSHELL_SCRIPT
+
+    # ipconfig fallback: a ProxyGW section ahead of the real adapter is skipped.
+    ipconfig_text = (
+        "Windows IP Configuration\n"
+        "\n"
+        "Unknown adapter ProxyGW:\n"
+        "\n"
+        "   Connection-specific DNS Suffix  . :\n"
+        "   Description . . . . . . . . . . . : sing-box\n"
+        "   IPv4 Address. . . . . . . . . . . : 172.19.0.1\n"
+        "   Subnet Mask . . . . . . . . . . . : 255.255.255.255\n"
+        "   Default Gateway . . . . . . . . . :\n"
+        "\n"
+        "Wireless LAN adapter Wi-Fi:\n"
+        "\n"
+        "   Description . . . . . . . . . . . : Intel(R) Dual Band Wireless-AC 8265\n"
+        "   IPv4 Address. . . . . . . . . . . : 10.20.0.225\n"
+        "   Subnet Mask . . . . . . . . . . . : 255.255.252.0\n"
+        "   Default Gateway . . . . . . . . . : 10.20.3.254\n"
+    )
+    parsed = parse_ipconfig(ipconfig_text)
+    assert parsed.gateway_ip == LIVE_GATEWAY
+    assert parsed.local_ip == LIVE_LOCAL_IP
+    assert parsed.prefix_len == 22
+
+    # PowerShell returning ProxyGW is rejected; ipconfig fallback wins.
+    tun_payload = json.dumps(
+        {
+            "gateway": "172.19.0.1",
+            "interface_name": "ProxyGW",
+            "interface_desc": "sing-box TUN",
+            "local_ip": "172.19.0.1",
+            "prefix_len": 30,
+            "dns": [],
+            "gateway_mac": None,
+        }
+    )
+
+    def runner(argv: object) -> str | None:
+        args = list(argv)  # type: ignore[arg-type]
+        if args and args[0] == "powershell":
+            return tun_payload
+        if args[:2] == ["netsh", "wlan"]:
+            return NETSH_CONNECTED
+        if args[:2] == ["arp", "-a"]:
+            return ARP_GATEWAY
+        if args and args[0] == "ipconfig":
+            return ipconfig_text
+        return None
+
+    raw = WindowsSource(runner=runner).read()
+    assert raw.gateway_ip == LIVE_GATEWAY
+    assert raw.kind == "wifi" and raw.ssid == LIVE_SSID
+    net = build_network_id(raw)
+    assert net is not None and net.key == LIVE_KEY
+
+
 def test_windows_source_disconnected_wlan_attaches_no_ssid() -> None:
     import json
 
