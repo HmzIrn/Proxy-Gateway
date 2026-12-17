@@ -213,6 +213,9 @@ direct `store.epicgames.com` → 000 (still blocked).
 **Accepted deviation:** `store.epicgames.com` via tunnel returns **403** (Cloudflare managed
 JS challenge, `CF-Mitigated: challenge`) to curl/headless clients — same from the VM
 directly. Real browsers/Steam webview are expected to pass it; verify in QA row 1b/2.
+**Re-verified independently** from home network `Home-WiFi` 2026-12-17 (tunnel egress
+`203.0.113.10`; Steam hosts 200 via tunnel in 0.72–1.13 s; home is unfiltered, so this
+also gives a second network for profile isolation).
 
 - [x] `nc -vz 203.0.113.10 443` from Campus-WiFi succeeds
 - [x] throwaway sing-box client + `credentials.txt` → `https://ifconfig.me` = `203.0.113.10`
