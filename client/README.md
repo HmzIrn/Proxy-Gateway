@@ -26,7 +26,9 @@ including against a config rendered with the real DPAPI-protected secrets.
 - File: `client/singbox/sing-box.exe` (Windows amd64), version **1.14.9**
 - Download: <https://github.com/SagerNet/sing-box/releases/download/v1.14.9/sing-box-1.14.9-windows-amd64.zip>
 - SHA-256 (`sing-box.exe`): `3b05bed4dcbfcaf2cea3de786486d8bcc0354582b104a31db67c3a7c27ff9b2c`
-- `wintun.dll` is not bundled yet (TUN mode is not exercised by unit tests).
+- `wintun.dll` (amd64, version 0.14.1, from <https://www.wintun.net/builds/wintun-0.14.1.zip>)
+  placed next to `sing-box.exe` in `client/singbox/` (gitignored);
+  SHA-256 `e5da8447dc2c320edc0fc52fa01885c103de8c118481f683643cacc3220dafce`.
 
 ## Verified sing-box 1.14.9 reload behaviour (deviation from DECISIONS D8)
 

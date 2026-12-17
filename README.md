@@ -44,6 +44,23 @@ pytest
 
 Full build steps and ownership rules live in `CHECKLIST.md` and `DECISIONS.md` §8.
 
+## Run & build
+
+```powershell
+# seed DPAPI-protected VM credentials once
+python -m core.config import deploy/vm/credentials.txt
+# run from source (elevated shell so sing-box can create the TUN adapter)
+python main.py
+# build dist\proxy-agent.exe (onefile, noconsole, bundles sing-box + wintun)
+python deploy\windows\build.py
+# elevated smoke run of the exe (tray appears, exits cleanly after N seconds)
+dist\proxy-agent.exe --smoke-seconds 10
+# live elevated check of TUN capture, agent proxy, force/never-proxy routing
+python tools\live_check.py
+# register logon autostart (elevated, once)
+powershell -ExecutionPolicy Bypass -File deploy\windows\install_task.ps1 -ExePath "$PWD\dist\proxy-agent.exe"
+```
+
 ## Troubleshooting
 
 - `pytest` errors with `Access is denied` on `…\pytest-of-<user>`: the default temp

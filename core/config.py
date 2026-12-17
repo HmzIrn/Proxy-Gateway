@@ -160,6 +160,10 @@ class AppPaths:
         if self._binary is not None:
             return self._binary
         if getattr(sys, "frozen", False):
+            # PyInstaller onefile extracts bundled binaries into _MEIPASS/singbox.
+            bundled = bundle_root() / "singbox" / "sing-box.exe"
+            if bundled.exists():
+                return bundled
             return Path(sys.executable).parent / "singbox" / "sing-box.exe"
         return bundle_root() / "client" / "singbox" / "sing-box.exe"
 
