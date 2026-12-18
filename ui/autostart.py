@@ -78,13 +78,15 @@ def build_task_script(exe_path: Path, args: str = "", user: str | None = None) -
     exe = Path(exe_path)
     workdir = exe.parent
     account = user or current_user()
+    # ``New-ScheduledTaskAction -Argument`` rejects an empty string
+    # (ValidateNotNullOrEmpty), so only pass it when there are arguments.
+    action = f"$action = New-ScheduledTaskAction -Execute {_ps_quote(exe)}"
+    if args:
+        action += f" -Argument {_ps_quote(args)}"
+    action += f" -WorkingDirectory {_ps_quote(workdir)}"
     lines = [
         "$ErrorActionPreference = 'Stop'",
-        (
-            f"$action = New-ScheduledTaskAction -Execute {_ps_quote(exe)} "
-            f"-Argument {_ps_quote(args or '')} "
-            f"-WorkingDirectory {_ps_quote(workdir)}"
-        ),
+        action,
         f"$trigger = New-ScheduledTaskTrigger -AtLogOn -User {_ps_quote(account)}",
         (
             "$settings = New-ScheduledTaskSettingsSet "

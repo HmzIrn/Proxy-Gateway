@@ -47,7 +47,18 @@ python tools\diagnose.py --json
 
 # Row 9 autostart (once, elevated)
 powershell -NoProfile -ExecutionPolicy Bypass -File deploy\windows\install_task.ps1 -ExePath "$PWD\dist\proxy-agent.exe"
+
+# Packaged-app smoke run (GUI exe: PowerShell does NOT wait for it, so use
+# Start-Process -Wait or it will overlap the next check and fight over the TUN)
+$p = Start-Process -FilePath .\dist\proxy-agent.exe -ArgumentList '--smoke-seconds','18' -PassThru -Wait
+"smoke exit code: $($p.ExitCode)"
 ```
+
+> **GUI executables:** `proxy-agent.exe` is built with the Windows subsystem, so
+> running `.\dist\proxy-agent.exe --smoke-seconds 18` returns to the prompt
+> immediately. Always use `Start-Process -Wait` (as above) before starting
+> another check; two agents at once contend for the `ProxyGW` adapter and one
+> sing-box exits with code 1.
 
 `qa_live.py` row 8 adds a temporary Windows Firewall outbound block for the VM
 IP (`ProxyGateway-QA-VMBlock`), checks the engine enters `vm-down` and that

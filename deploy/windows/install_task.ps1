@@ -114,7 +114,13 @@ if (-not (Test-IsElevated) -and -not $WhatIfPreference) {
     exit 1
 }
 
-$action = New-ScheduledTaskAction -Execute $resolvedExe -Argument $Arguments -WorkingDirectory $workDir
+# New-ScheduledTaskAction rejects an empty -Argument (ValidateNotNullOrEmpty),
+# so only pass it when arguments were supplied.
+$actionParams = @{ Execute = $resolvedExe; WorkingDirectory = $workDir }
+if (-not [string]::IsNullOrEmpty($Arguments)) {
+    $actionParams['Argument'] = $Arguments
+}
+$action = New-ScheduledTaskAction @actionParams
 $trigger = New-ScheduledTaskTrigger -AtLogOn -User $User
 $settings = New-ScheduledTaskSettingsSet `
     -RestartCount $RestartCount `

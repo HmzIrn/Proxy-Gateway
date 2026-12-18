@@ -721,7 +721,12 @@ def test_build_task_script_empty_args_and_default_user(monkeypatch) -> None:
     monkeypatch.setenv("USERDOMAIN", "LAB")
     monkeypatch.setenv("USERNAME", "bob")
     script = autostart.build_task_script(EXE)
-    assert "-Argument ''" in script
+    # New-ScheduledTaskAction rejects an empty -Argument, so it must be omitted.
+    assert "-Argument" not in script
+    assert (
+        "$action = New-ScheduledTaskAction -Execute 'C:\\Program Files\\Proxy Gateway\\proxy-agent.exe' "
+        "-WorkingDirectory 'C:\\Program Files\\Proxy Gateway'" in script
+    )
     assert "-AtLogOn -User 'LAB\\bob'" in script
     assert "-UserId 'LAB\\bob'" in script
 
@@ -822,6 +827,8 @@ def test_install_task_ps1_contents() -> None:
         "Uninstall",
         "WhatIf",
         "New-ScheduledTaskAction",
+        "IsNullOrEmpty($Arguments)",
+        "New-ScheduledTaskAction @actionParams",
         "New-ScheduledTaskTrigger",
         "-AtLogOn",
         "New-ScheduledTaskSettingsSet",
@@ -837,3 +844,5 @@ def test_install_task_ps1_contents() -> None:
         "elevated",
     ]:
         assert needle in text, f"missing {needle!r} in install_task.ps1"
+    # An empty -Argument breaks New-ScheduledTaskAction's ValidateNotNullOrEmpty.
+    assert "-Argument $Arguments" not in text
