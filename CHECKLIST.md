@@ -195,17 +195,17 @@ Wave 3 (E-final) **done & committed**:
 
 ## Wave 3 · Lane F — QA (tests/integration/)
 
-- [ ] matrix rows 1–12 from `DECISIONS.md`/plan, run on Campus-WiFi + one other network
-- [ ] row 1: unblocked site shows `chains: ["direct"]`
-- [ ] row 2/3: first visit to `steamcommunity.com` fails once, retry loads; second visit direct to `vm` chain
-- [ ] row 4: Steam login + store + game download (CDN stays direct)
-- [ ] row 5/6: phone hotspot profile separate; returning to Campus-WiFi works instantly
-- [ ] row 7: two networks with same subnet get different keys
-- [ ] row 8: stop VM (or block) → tray `vm-down`, unblocked sites unaffected
-- [ ] row 9: reboot → no UAC, tray up, rules intact
-- [ ] row 10: corrupt a profile by hand → quarantined, no crash
-- [ ] row 11: 30 min idle → memory/CPU within limits
-- [ ] row 12: `diagnose.py` reproduces recon verdict
+- [ ] matrix rows 1–12 from `DECISIONS.md`/plan, run on Campus-WiFi + one other network (rows 1, 2/3, 8, 10, 12 green on campus; manual rows 4/5/6/7/9/11 pending)
+- [x] row 1: unblocked site shows `chains: ["direct"]` — `example.com` 200 in 3.41 s via TUN, chains `["direct"]`; also 200/direct while VM IP blocked (`tests/integration/qa_live.py`, 2026-12-18)
+- [x] row 2/3: first visit to `steamcommunity.com` fails once, retry loads; second visit direct to `vm` chain — G4 learned `steamcommunity.com`; QA reproduced the fresh path on `store.steampowered.com`: first direct rc 56 (13.5 s) → record `blocked:true`, `method:"sni-drop"`, `direct_fail:1`, `proxy_ok:1` → retry 200 via `chains:["vm"]`; second `steamcommunity.com` visit 200 in 2.36 s `chains:["vm"]`
+- [ ] row 4: Steam login + store + game download (CDN stays direct) — automated part green: `store.steampowered.com` 200 via `vm`; `cdn.akamai.steamstatic.com` and `steamcdn-a.akamaihd.net` 200 with `chains:["direct"]`; real Steam client login/download and real-browser `store.epicgames.com` still manual
+- [ ] row 5/6: phone hotspot profile separate; returning to Campus-WiFi works instantly — needs a second network/hotspot switch (manual)
+- [ ] row 7: two networks with same subnet get different keys — key formula covered by offline test `tests/test_netid.py::test_same_subnet_different_gateway_mac_gets_different_key`; real second network pending with row 5/6
+- [x] row 8: stop VM (or block) → tray `vm-down`, unblocked sites unaffected — simulated with temporary outbound firewall block to `203.0.113.10`: VM TCP unreachable, engine state `vm-down`, tray colour `#d33a2c`, `example.com` 200 `chains:["direct"]`; rule removed → state `active`, VM reachable, `steamcommunity.com` 200 via `vm`
+- [ ] row 9: reboot → no UAC, tray up, rules intact — `dist\proxy-agent.exe` rebuilt after G4 fixes; scheduled task install + cold reboot pending UAC/user
+- [x] row 10: corrupt a profile by hand → quarantined, no crash — live scratch-root corruption preserved bytes under `networks/corrupt/<key>-<ts>.json` and returned blank profile; offline integration test `tests/integration/test_lane_f_offline.py` exercises real `Store` + `EngineImpl` + `RuleSetWriter` startup with corrupt profile and passes
+- [ ] row 11: 30 min idle → memory/CPU within limits — harness `tests/integration/idle_soak.py` ready (default 1800 s, budgets 200 MB working set / 5% of one core); elevated run pending UAC
+- [x] row 12: `diagnose.py` reproduces recon verdict — default probe timeout raised 2.5 s → 8 s (D13); `python tools\diagnose.py --json` on campus gives exactly 3 `CLEAN` (`example.com`, `github.com`, `cloudflare.com`) and 5 `SNI_BLOCKED` (Steam/Epic seed hosts)
 
 ---
 
@@ -281,10 +281,24 @@ Useful campus facts confirmed live: direct `store.steampowered.com` hangs (block
 `steamcommunity.com` hangs; `accounts.google.com`, `www.google.com`, `dns.google`,
 `example.com`, `github.com`, `www.numerade.com` respond directly.
 
-## Gate G6 — after Lane F
+## Gate G6 — after Lane F — **OPEN (live QA partially verified 2026-12-18)**
 
-- [ ] validation matrix rows 1–12 green (documented with evidence)
-- [ ] `diagnose.py`, `pytest`, and a cold reboot all pass
+Passed on Campus-WiFi (`dd115d21b63d`) via `tests/integration/qa_live.py`, unit/integration
+tests, and `tools/diagnose.py --json`:
+
+- [x] rows 1, 2/3, 8, 10, 12 green with evidence (see Lane F above)
+- [x] row 4 automated routing part: Steam store via `vm`, Steam CDN hosts `direct`
+- [x] full pytest suite **424 tests green** (offline, fakes only; includes `tests/integration/test_lane_f_offline.py`)
+- [x] `dist\proxy-agent.exe` rebuilt after G4 fixes (latest config rule order + observer/prober)
+- [x] home profile `84448d3ff901.json` byte-identical (`sha256 <HOME_PROFILE_SHA256>`) after QA; campus rules contain `steamcommunity.com`, `store.steampowered.com`
+
+Still required to close G6:
+
+- [ ] row 4 real Steam client login/store + small game download + real-browser `store.epicgames.com`
+- [ ] rows 5/6/7 on a second network (phone hotspot): separate profile, instant return to campus, same-subnet/different-gateway key
+- [ ] row 9 elevated `deploy\windows\install_task.ps1 -ExePath dist\proxy-agent.exe` + cold reboot → tray up without UAC, rules intact
+- [ ] row 11 `tests/integration/idle_soak.py --duration 1800` elevated 30 min idle report (memory ≤200 MB, CPU ≤5% one core, clean exit)
+- [ ] `diagnose.py`, full `pytest`, and a cold reboot all pass (final G6 sign-off)
 
 ---
 

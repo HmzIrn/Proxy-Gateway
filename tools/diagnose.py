@@ -17,7 +17,7 @@ Usage::
     python -m tools.diagnose
     python -m tools.diagnose --hosts steamcommunity.com,store.epicgames.com
     python -m tools.diagnose --json
-    python -m tools.diagnose --proxy socks5h://127.0.0.1:1081 --timeout 2.5
+    python -m tools.diagnose --proxy socks5h://127.0.0.1:1081 --timeout 8
 
 Exit code is 0 for a completed run (whatever the verdicts), 2 for usage errors.
 
@@ -99,7 +99,7 @@ BLOCKED_HOSTS = (
 )
 DEFAULT_HOSTS = CONTROL_HOSTS + BLOCKED_HOSTS
 
-DEFAULT_TIMEOUT = 2.5
+DEFAULT_TIMEOUT = 8.0
 HTTPS_PORT = 443
 USER_AGENT = "Mozilla/5.0"
 HTTP_REQUEST = (

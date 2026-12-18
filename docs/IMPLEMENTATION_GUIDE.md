@@ -3,7 +3,7 @@
 > **Read this if you want to understand how the project works, what is already built,
 > how it was verified, and what remains.**
 >
-> Last updated: 2026-12-17
+> Last updated: 2026-12-18
 > Companion documents: [`README.md`](../README.md) (quick start),
 > [`DECISIONS.md`](../DECISIONS.md) (design authority / ADRs),
 > [`CHECKLIST.md`](../CHECKLIST.md) (live build and gate checklist).
@@ -640,7 +640,7 @@ $env:PYTEST_DEBUG_TEMPROOT="$env:TEMP\opencode\pytest-tmp"
 python -m pytest -q
 ```
 
-Current status: **423 tests collected, all green** (offline, fakes only).
+Current status: **424 tests collected, all green** (offline, fakes only).
 
 Test files:
 
@@ -658,6 +658,7 @@ Test files:
 | `tests/test_ui.py` | tray actions/menu/icons, dialogs, autostart PowerShell scripts |
 | `tests/test_main.py` | single-instance mutex, engine wiring, missing secrets, frozen binary path |
 | `tests/test_diagnose.py` | recon classifier (`tools/diagnose.py`) |
+| `tests/integration/test_lane_f_offline.py` | offline Lane F integration: corrupt profile quarantine + engine startup |
 
 `tests/fakes.py` contains shared fakes; tests are designed to be deterministic and
 network-free.
@@ -672,6 +673,7 @@ network-free.
 | **Frozen exe smoke** (`dist\proxy-agent.exe --smoke-seconds 16`, elevated) | Passed: tray/engine started, detected home network, sing-box log shows `router: found process path: ...\dist\proxy-agent.exe` → direct, clean state, no leftover process/adapter. |
 | **Onefile size** | `dist\proxy-agent.exe` ≈ 56.8 MB (bundles sing-box 1.14.9 + wintun 0.14.1 + base config + icon). |
 | **Gate G4** on Campus-WiFi (`tools/g4_check.py`, elevated 2026-12-18) | Passed all checks: fresh `dd115d21b63d` profile, direct `steamcommunity.com` hangs/fails, observer learns `method: sni-drop` (`direct_fail: 1`, `proxy_ok: 1`, confidence 0.667), rule set written, retry `chains: ["vm"]`, control `example.com` `chains: ["direct"]`, home profile `84448d3ff901` byte-identical, clean shutdown. Live fixes: hung-flow suspect detection, 0.5 s close bound, `agent-proxy` rule order, 8 s direct timeout. |
+| **Lane F live QA** on Campus-WiFi (`tests/integration/qa_live.py`, elevated 2026-12-18) | Rows 1, 2/3, 8, 10, 12 green (row 4 automated routing part green): fresh `store.steampowered.com` first direct rc 56 -> learned `sni-drop` (`direct_fail:1`, `proxy_ok:1`) -> retry 200 `chains:["vm"]`; `steamcommunity.com` 200 via `vm`; Steam CDN header images 200 `chains:["direct"]`; temporary firewall block of VM IP -> state `vm-down`, tray `#d33a2c`, `example.com` still 200 direct, unblock -> `active` + blocked host 200; home profile sha256 unchanged. Manual rows 4 (Steam login/download), 5/6/7 (second network), 9 (autostart/reboot), 11 (30 min soak) pending. |
 
 ### 9.3 Known deviations / limitations / open gaps
 
@@ -701,6 +703,10 @@ network-free.
 9. **G4 passed on Campus-WiFi (2026-12-18).** Home network is unfiltered, so the observer
    correctly learns nothing there; the filtered-network learning loop is verified via
    `tools/g4_check.py` on Campus-WiFi (`dd115d21b63d`).
+10. **Lane F / G6 is partially verified.** Rows 1, 2/3, 8, 10, 12 and the automated
+    routing part of row 4 are green; real Steam-client login/download, a second
+    network/hotspot (rows 5/6/7), autostart + cold reboot (row 9), and the 30-minute idle
+    soak (row 11) still need user/UAC time. See `tests/integration/README.md`.
 
 ---
 
@@ -728,34 +734,37 @@ reachable hosts were falsely learned (two records removed, profile cleaned).
 To re-run: connect to a filtered network, start elevated, and run
 `python tools\g4_check.py --cleanup` (or leave the evidence in place without `--cleanup`).
 
-### Step B — Lane F QA matrix (12 rows)
+### Step B — Lane F QA matrix (12 rows) — **PARTIAL: rows 1, 2/3, 8, 10, 12 green; 4 routing part green**
 
-Run the validation matrix in `CHECKLIST.md` on Campus-WiFi + one other network (home or
-phone hotspot):
+Live harnesses and manual checklist: [`tests/integration/README.md`](../tests/integration/README.md).
+On Campus-WiFi (`dd115d21b63d`) on 2026-12-18:
 
-1. Row 1: unblocked site → `chains: ["direct"]`.
-2. Row 2/3: first blocked visit fails once, retry loads via `vm`; next visits direct to
-   `vm` without failing.
-3. Row 4: Steam login + store + game download (ensure CDN/download stays direct, no VM
-   throughput bottleneck).
-4. Row 5/6: phone hotspot gets a separate profile; returning to Campus-WiFi restores its
-   profile/rules immediately.
-5. Row 7: two networks sharing the same subnet but different gateway MAC get different
-   keys.
-6. Row 8: stop/block VM → tray shows `vm-down`, unblocked sites still direct; restoring
-   VM recovers.
-7. Row 9: reboot → scheduled task starts app without UAC prompt, tray appears, rules
-   intact (requires installing autostart task via `install_task.ps1` and elevated test).
-8. Row 10: corrupt a profile file by hand → `Store` quarantines it under
-   `networks/corrupt/`, app does not crash.
-9. Row 11: 30 min idle → memory/CPU stay within lightweight targets.
-10. Row 12: `python tools/diagnose.py` reproduces recon verdicts (blocked/allowed).
-11. Also check Steam login/store with a real client and `store.epicgames.com` in a real
-    browser (Cloudflare challenge expected to pass there).
+- **Row 1 [x]:** `example.com` 200 in 3.41 s via TUN, Clash `chains: ["direct"]`.
+- **Row 2/3 [x]:** G4 learned `steamcommunity.com`; second visit 200 in 2.36 s via `vm`.
+  Fresh `store.steampowered.com`: first direct failed rc 56 (13.5 s) -> observer learned
+  `blocked:true`, `method:"sni-drop"`, `direct_fail:1`, `proxy_ok:1` -> rule set rewritten ->
+  retry 200 in 7.79 s with `chains: ["vm"]`.
+- **Row 4 [partial]:** automated routing part green (`store.steampowered.com` via `vm`;
+  `cdn.akamai.steamstatic.com` and `steamcdn-a.akamaihd.net` 200, `chains:["direct"]`).
+  Real Steam client login/download and real-browser `store.epicgames.com` still manual.
+- **Rows 5/6/7 [pending]:** need a second network (phone hotspot). Key formula already
+  covered offline (`test_same_subnet_different_gateway_mac_gets_different_key`).
+- **Row 8 [x]:** temporary firewall block of `203.0.113.10`: VM unreachable, engine
+  state `vm-down` (tray colour `#d33a2c`), `example.com` still 200 `chains:["direct"]`;
+  unblock -> state `active`, VM reachable, `steamcommunity.com` 200 via `vm`.
+- **Row 9 [pending]:** `dist\proxy-agent.exe` rebuilt after G4 fixes; elevated task install
+  and cold reboot not yet done (UAC approval was not granted during the QA session).
+- **Row 10 [x]:** live scratch corruption quarantined to `networks/corrupt/` with bytes
+  preserved; offline integration test `tests/integration/test_lane_f_offline.py` verifies
+  real `Store` + `EngineImpl` + `RuleSetWriter` startup with corrupt profile.
+- **Row 11 [pending]:** `tests/integration/idle_soak.py --duration 1800` ready (budgets
+  200 MB working set, 5 % one core, clean exit); elevated run pending UAC.
+- **Row 12 [x]:** `tools/diagnose.py --json` default timeout raised 2.5 s -> 8 s (D13);
+  default run on campus reproduces recon exactly: 3 `CLEAN` + 5 `SNI_BLOCKED`.
 
-### Step C — Gate G6 (final)
+### Step C — Gate G6 (final) — open
 
-- [ ] Full validation matrix rows 1–12 documented with evidence.
+- [ ] Full validation matrix rows 1–12 documented with evidence (rows 1, 2/3, 8, 10, 12 + row 4 routing done).
 - [ ] `python tools/diagnose.py`, full `pytest`, and a cold reboot all pass.
 - [ ] Update `CHECKLIST.md` G6 boxes and commit final docs.
 
@@ -790,8 +799,13 @@ python tools\live_check.py --out report.json
 $env:PYTEST_DEBUG_TEMPROOT="$env:TEMP\opencode\pytest-tmp"
 python -m pytest -q
 
-# 6. Autostart task (elevated; optional, currently untested live)
+# 6. Autostart task (elevated; row 9 live verification pending)
 powershell -ExecutionPolicy Bypass -File deploy\windows\install_task.ps1 -ExePath "$PWD\dist\proxy-agent.exe"
+
+# 6b. Lane F live QA (elevated) and 30-min idle soak
+python tests\integration\qa_live.py --out qa-live.json
+python tests\integration\idle_soak.py --duration 1800 --out idle-30min.json
+python tools\diagnose.py --json
 
 # 7. Inspect local state/logs
 Get-ChildItem "$env:LOCALAPPDATA\ProxyGateway"
@@ -836,7 +850,8 @@ Useful environment overrides:
 | Entry point, single-instance, PyInstaller onefile build | Implemented, built, smoke-tested elevated |
 | VM + G2 | Done & verified from Campus-WiFi and home |
 | Home-network elevated TUN/routing check | Passed all assertions; two netid bugs fixed |
-| Automated tests | 423 collected, all green (offline) |
+| Automated tests | 424 collected, all green (offline) |
 | **Gate G4 (learn on filtered network)** | **Passed 2026-12-18 on Campus-WiFi** |
-| **Lane F QA matrix / G6** | **Open — next** |
+| **Lane F QA matrix / G6** | **Open — rows 1, 2/3, 8, 10, 12 green; row 4 routing part green; manual/UAC rows 4, 5/6/7, 9, 11 pending** |
+| Packaging | `dist\proxy-agent.exe` rebuilt after G4 fixes; smoke/autostart live verify pending |
 | Optional gaps | `fail_closed` unwired, periodic sweep not scheduled, DNS canary resolver hook partial |
