@@ -57,17 +57,17 @@
         "action": "sniff"
       },
       {
+        "inbound": [
+          "agent-proxy"
+        ],
+        "outbound": "vm"
+      },
+      {
         "process_name": [
           "proxy-agent.exe",
           "python.exe"
         ],
         "outbound": "direct"
-      },
-      {
-        "inbound": [
-          "agent-proxy"
-        ],
-        "outbound": "vm"
       },
       {
         "rule_set": [

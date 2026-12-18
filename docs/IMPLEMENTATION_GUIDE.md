@@ -43,8 +43,8 @@ The app has two separate brains.
    |  DATA PLANE: sing-box (C-like binary, TUN mode, adapter "ProxyGW")   |
    |                                                                      |
    |  1. sniff hostnames from TLS SNI / HTTP Host                         |
-   |  2. process_name in {proxy-agent.exe, python.exe}  -> direct         |
-   |  3. inbound == agent-proxy (127.0.0.1:1081)        -> vm             |
+   |  2. inbound == agent-proxy (127.0.0.1:1081)        -> vm             |
+   |  3. process_name in {proxy-agent.exe, python.exe}  -> direct         |
    |  4. rule_set "blocked" (rules/<network>.json)      -> vm             |
    |  5. private IPs                                      -> direct        |
    |  6. DNS protocol                                     -> direct        |
@@ -147,8 +147,8 @@ update, a retry/future request from the app goes through the proxy. This is the
 1. App opens a connection; Windows routes it into the `ProxyGW` TUN adapter
    (`172.19.0.1/30`, MTU 1420, `auto_route` + `strict_route`).
 2. sing-box sniffs the hostname.
-3. `process_name` rule checks whether the flow belongs to the agent itself; no.
-4. `agent-proxy` inbound rule: no (this is regular TUN traffic).
+3. `agent-proxy` inbound rule: no (this is regular TUN traffic).
+4. `process_name` rule checks whether the flow belongs to the agent itself; no.
 5. `blocked` rule set: does not contain `example.com`.
 6. Private IP / DNS rules: no.
 7. `final: direct` → traffic leaves via the physical NIC at native speed.
@@ -160,16 +160,17 @@ Clash API `/connections` shows `chains: ["direct"]`.
 ```
 Browser/Steam -> TUN -> sing-box (not in blocked rule set yet) -> direct
                                                    |
-                                       TLS handshake/read hangs
+               TLS handshake may complete (~5.6 KiB of certs in /connections)
+               first application read hangs; client gives up; sing-box keeps
+               the dead flow listed until its own read timeout (minutes)
                                                    |
-Browser eventually times out or closes connection
+Observer.tick() (every 1 s) sees a young flow with no download growth
+for >2 s and <=32 KiB total (or a connection that vanished)
                                                    |
-Observer.tick() (every 1 s) sees the connection and then its disappearance
+                                             suspect
                                                    |
-Zero download + lived >2 s (or <1 s short fail) => suspect
-                                                   |
-Prober.probe(host):
-  - direct TLS read (2.5 s timeout)  -> timeout / tls_error / reset / dns_bad / unreachable
+Prober.probe(host)  (direct and proxy in parallel):
+  - direct TLS read (8 s timeout)    -> timeout / tls_error / reset / dns_bad / unreachable
   - proxy TLS via 127.0.0.1:1081 SOCKS5 -> vm -> host -> ok
                                                    |
 classify(direct, proxy):
@@ -177,7 +178,7 @@ classify(direct, proxy):
                                                    |
 Store.record(net_key, host, blocked=True, method="sni-drop")
 RuleSetWriter.write(net_key, blocked_hosts) -> rules/<key>.json
-controller.reload()  (restart mode on sing-box 1.14.9)
+controller.reload()  (restart mode on sing-box 1.14.9; drops hung flow)
                                                    |
 Next connection from browser/Steam matches rule_set "blocked" -> outbound "vm"
 Clash API chains: ["vm"]
@@ -195,9 +196,14 @@ Important details implemented around this loop:
   changed during a probe, the result is discarded (R3).
 - **Rule-set scope:** `RuleSetWriter` writes only valid two-or-more-label ASCII domains,
   sorted, using `domain_suffix` entries (subdomains also match).
-- **Connection disappearance is what triggers evaluation.** If a request hangs forever and
-  never closes, it appears in `/connections` but is evaluated when the client closes/times
-  out. Browser/Steam request timeouts or the user cancelling/retrying drive this.
+- **Two suspect shapes (live Campus-WiFi evidence):** (1) a connection that vanishes after
+  lasting >2 s with <=32 KiB downloaded (a completed TLS handshake is only certificates), or
+  a fast zero-byte death; (2) a still-listed connection with no download growth for >2 s and
+  <=32 KiB total while younger than `stall_window_s` 60 s. Clash keeps a dead flow listed for
+  minutes after the client leaves, so waiting for disappearance alone never learned anything
+  on campus. Our own rule reload clears tracked flows so restart noise is not re-probed.
+- **Probe close bound:** `CLOSE_TIMEOUT_S` 0.5 s bounds `writer.wait_closed()` (a blackholed
+  TLS peer can otherwise block the observer loop ~30 s); on timeout the transport is aborted.
 
 ### 5.3 Retry / later requests to a learned host
 
@@ -212,10 +218,12 @@ for blocked pages/APIs, not for game downloads.
 
 ### 5.4 Agent's own traffic is never tunneled
 
-`core/config.base.json` sets:
+`client/config.base.json` sets, in this order (order matters — sing-box applies route rules
+to `inbound/mixed` flows too, so the agent's own proxy connection would otherwise match the
+`process_name` rule and go `direct`):
 
-- `process_name: ["proxy-agent.exe", "python.exe"] -> direct`
 - `inbound: ["agent-proxy"] -> vm` on `127.0.0.1:1081`
+- `process_name: ["proxy-agent.exe", "python.exe"] -> direct`
 
 The prober's direct probe uses normal system resolution/connection (direct), while its
 proxy probe connects to `127.0.0.1:1081` (mixed inbound) which is forcibly routed to `vm`.
@@ -410,7 +418,8 @@ Async prober implementing `Prober`:
 
 - `DefaultProbeTransport.probe_direct(host)`:
   - resolves via system resolver (IPv4), tries up to 3 addresses;
-  - connects TCP 443 with a **2.5 s** total deadline;
+  - connects TCP 443 with an **8 s** total deadline (raised from 2.5 s after live Campus-WiFi
+    slowness false positives; see DECISIONS D13);
   - does TLS handshake with the real hostname and requires **≥1 byte read** to return `ok`
     (handshake alone is not success);
   - returns verdict + RTT + IPs.
@@ -560,8 +569,12 @@ Rule order (why it matters):
 
 1. `{"action":"sniff"}` — extracts hostnames (replacement for old inbound sniff fields
    removed in sing-box 1.13+).
-2. `process_name: ["proxy-agent.exe", "python.exe"] -> direct` — loop prevention.
-3. `inbound: ["agent-proxy"] -> vm` — forces agent probes through the VM.
+2. `inbound: ["agent-proxy"] -> vm` — forces agent proxy traffic through the VM. MUST be
+   before the `process_name` rule: sing-box applies route rules to `inbound/mixed` flows
+   too, and that flow is owned by the agent process, so with `process_name` first the
+   agent's own proxy probes went `direct` (verified live on Campus-WiFi, 2026-12-18).
+3. `process_name: ["proxy-agent.exe", "python.exe"] -> direct` — loop prevention for the
+   agent's direct probes/TUN traffic.
 4. `rule_set: ["blocked"] -> vm` — learned/manual blocked hosts.
 5. `ip_is_private: true -> direct` — LAN/local traffic stays direct.
 6. `protocol: "dns" -> direct` — DNS clean by default.
@@ -607,8 +620,9 @@ other outbound.
 - `clash_secret` is generated locally (32 hex chars) if absent; Clash API binds to
   loopback only.
 - Agent diagnostics expose state/network/health/counts/paths only, not secret values.
-- `process_name` rule keeps `proxy-agent.exe` / `python.exe` out of the tunnel, preventing
-  proxy loops and observer self-learning.
+- `agent-proxy` inbound rule (first) sends the agent's own proxy traffic to `vm`;
+  `process_name` rule (second) keeps `proxy-agent.exe` / `python.exe` direct traffic out of
+  the tunnel, preventing proxy loops and observer self-learning.
 - Observer refuses loopback/private/link-local hosts, `localhost`, the VM IP, single-label
   hosts, and whitelisted entries.
 - No tests touch the real network; they use in-memory fakes and injectable clocks/runners.
@@ -626,7 +640,7 @@ $env:PYTEST_DEBUG_TEMPROOT="$env:TEMP\opencode\pytest-tmp"
 python -m pytest -q
 ```
 
-Current status: **415 tests collected, all green** (offline, fakes only).
+Current status: **423 tests collected, all green** (offline, fakes only).
 
 Test files:
 
@@ -657,6 +671,7 @@ network-free.
 | **Elevated home-network TUN check** (`tools/live_check.py`) | Passed every assertion: network detected (`84448d3ff901`, `Home-WiFi`, `192.168.50.0/24`); sing-box running; `ProxyGW` TUN present; direct TUN egress = home IP (not VM); agent proxy egress = VM `203.0.113.10`; `force_proxy("ifconfig.me")` via TUN routed through VM; `never_proxy` direct again; observer learned nothing on unfiltered network; clean shutdown (`clean_shutdown: true`), no sing-box left, adapter removed. |
 | **Frozen exe smoke** (`dist\proxy-agent.exe --smoke-seconds 16`, elevated) | Passed: tray/engine started, detected home network, sing-box log shows `router: found process path: ...\dist\proxy-agent.exe` → direct, clean state, no leftover process/adapter. |
 | **Onefile size** | `dist\proxy-agent.exe` ≈ 56.8 MB (bundles sing-box 1.14.9 + wintun 0.14.1 + base config + icon). |
+| **Gate G4** on Campus-WiFi (`tools/g4_check.py`, elevated 2026-12-18) | Passed all checks: fresh `dd115d21b63d` profile, direct `steamcommunity.com` hangs/fails, observer learns `method: sni-drop` (`direct_fail: 1`, `proxy_ok: 1`, confidence 0.667), rule set written, retry `chains: ["vm"]`, control `example.com` `chains: ["direct"]`, home profile `84448d3ff901` byte-identical, clean shutdown. Live fixes: hung-flow suspect detection, 0.5 s close bound, `agent-proxy` rule order, 8 s direct timeout. |
 
 ### 9.3 Known deviations / limitations / open gaps
 
@@ -683,50 +698,35 @@ network-free.
    game downloads/Steam CDN must stay direct (and are generally allowed).
 8. **Autostart task script is tested offline but not yet installed/reboot-verified** on this
    machine (QA row 9).
-9. **Filtered-network G4 is not yet verified end-to-end.** Home network is unfiltered, so
-   the observer correctly learns nothing there; G4 needs Campus-WiFi.
+9. **G4 passed on Campus-WiFi (2026-12-18).** Home network is unfiltered, so the observer
+   correctly learns nothing there; the filtered-network learning loop is verified via
+   `tools/g4_check.py` on Campus-WiFi (`dd115d21b63d`).
 
 ---
 
 ## 10. What is next? (Road to done)
 
-### Step A — Gate G4 on filtered Campus-WiFi (highest priority)
+### Step A - Gate G4 on filtered Campus-WiFi - PASSED 2026-12-18
 
-Prerequisites:
-- Machine connected to **Campus-WiFi** (expected key `dd115d21b63d`; a new key is fine if
-  gateway/subnet/SSID changed).
-- UAC/elevated PowerShell available (TUN needs elevation).
-- Fresh campus profile: remove/back up any existing `networks/<key>.json` and
-  `rules/<key>.json` for the campus key. Do **not** touch home profile
-  `84448d3ff901.json`.
+Executed elevated with `python tools\g4_check.py --out <report.json>` on `Campus-WiFi`
+(`dd115d21b63d`). Result: `fails: []`.
 
-Procedure:
-1. Start `dist\proxy-agent.exe` (or `python main.py`) elevated.
-2. Confirm diagnostics/tray show campus network key and sing-box running.
-3. In a real browser (or Steam), visit a blocked host such as `steamcommunity.com`.
-   - First load should fail/hang while observer sees the zero-byte failed connection and
-     probes direct vs. proxy.
-   - Give the request time to time out/close so the observer can evaluate it (debounce
-     is 60 s per host; observer tick is 1 s).
-4. Retry the host. It should load through the VM.
+- fresh profile for `steamcommunity.com`, first direct `curl` hangs and fails (rc 56 when the
+  learned rule reload restarts sing-box and drops the hung flow);
+- observer learns it: `networks/dd115d21b63d.json` -> `blocked: true`, `method: "sni-drop"`,
+  `direct_fail: 1`, `proxy_ok: 1`, `confidence: 0.6667`, `resolved_direct: ["203.0.113.9"]`;
+- `rules/dd115d21b63d.json` contains `steamcommunity.com`; retry `chains: ["vm"]` via Clash API;
+- control `example.com` stays `chains: ["direct"]`; home profile `84448d3ff901.json` unchanged;
+- clean shutdown: no `sing-box.exe`, no `ProxyGW` adapter.
 
-Acceptance evidence to collect:
-- `%LOCALAPPDATA%\ProxyGateway\networks\<campus-key>.json` has the host with
-  `"blocked": true`, `"method": "sni-drop"`, and direct/proxy counters consistent with a
-  failed direct / successful proxy probe.
-- `%LOCALAPPDATA%\ProxyGateway\rules\<campus-key>.json` contains the host in
-  `domain_suffix`.
-- Clash API shows tunneled chains for the host on subsequent connections:
-  ```powershell
-  # read the clash secret from secrets.json via the app/DPAPI tooling or inspect locally;
-  # never print or commit it.
-  curl.exe -H "Authorization: Bearer <clash-secret>" http://127.0.0.1:9090/connections
-  ```
-  Expect `chains: ["vm"]` for the blocked host.
-- An unblocked host (e.g. `example.com`) shows `chains: ["direct"]`.
-- Switch to home and back: both `<key>.json` profiles remain separate and intact (R3).
+Live defects found and fixed on the way (see DECISIONS D4, D6, D13 and `CHECKLIST.md` G4):
+suspect detection had to accept a completed TLS handshake (~5.6 KiB) plus still-listed
+stalled flows; `_close_writer` needed a 0.5 s bound; the `agent-proxy` inbound rule had to
+precede the `process_name` rule; the direct probe timeout went 2.5 s -> 8 s after slow
+reachable hosts were falsely learned (two records removed, profile cleaned).
 
-Then update the G4 checkboxes in `CHECKLIST.md`.
+To re-run: connect to a filtered network, start elevated, and run
+`python tools\g4_check.py --cleanup` (or leave the evidence in place without `--cleanup`).
 
 ### Step B — Lane F QA matrix (12 rows)
 
@@ -836,7 +836,7 @@ Useful environment overrides:
 | Entry point, single-instance, PyInstaller onefile build | Implemented, built, smoke-tested elevated |
 | VM + G2 | Done & verified from Campus-WiFi and home |
 | Home-network elevated TUN/routing check | Passed all assertions; two netid bugs fixed |
-| Automated tests | 415 collected, all green (offline) |
-| **Gate G4 (learn on filtered network)** | **Open — next action on Campus-WiFi** |
-| **Lane F QA matrix / G6** | **Open — after G4** |
+| Automated tests | 423 collected, all green (offline) |
+| **Gate G4 (learn on filtered network)** | **Passed 2026-12-18 on Campus-WiFi** |
+| **Lane F QA matrix / G6** | **Open — next** |
 | Optional gaps | `fail_closed` unwired, periodic sweep not scheduled, DNS canary resolver hook partial |

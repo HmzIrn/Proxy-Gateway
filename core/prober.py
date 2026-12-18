@@ -7,8 +7,9 @@ when the direct path fails *and* the proxy path succeeds, so a dead VM or a
 broken local proxy can never mark the whole internet as blocked.
 
 Success follows DECISIONS D13: the TLS handshake must complete **and** at least
-one byte must be read; the direct timeout is 2.5 s because blocked flows hang
-for >= 4 s while clean handshakes finish in <= 0.5 s.
+one byte must be read; the direct timeout is 8 s (raised from 2.5 s after
+live Campus-WiFi evidence: reachable hosts occasionally took 2-6 s under WiFi load
+and were falsely learned as `sni-drop`; blocked flows hang forever).
 
 Transport is injectable (:class:`ProbeTransport`) so tests are fully offline.
 """
@@ -29,7 +30,8 @@ from core.contracts import DomainRecord, Method, ProbeResult, Store, Verdict
 
 logger = logging.getLogger(__name__)
 
-DIRECT_TIMEOUT_S = 2.5
+DIRECT_TIMEOUT_S = 8.0
+CLOSE_TIMEOUT_S = 0.5
 PROXY_TIMEOUT_S = 4.0
 PROXY_HOST = "127.0.0.1"
 PROXY_PORT = 1081
@@ -86,9 +88,22 @@ async def _close_writer(writer: asyncio.StreamWriter | None) -> None:
         return
     try:
         writer.close()
-        await writer.wait_closed()
-    except (OSError, ssl.SSLError, RuntimeError):
+    except Exception:
         pass
+    try:
+        # On a blocked/blackholed peer ``wait_closed`` can hang for the OS TCP
+        # timeout (tens of seconds) while the TLS shutdown waits for a reply.
+        await asyncio.wait_for(writer.wait_closed(), CLOSE_TIMEOUT_S)
+    except Exception:
+        # Timeout (wait_closed hanging on a blackholed peer), OS/SSL errors,
+        # or a cancelled wait: make sure the socket is really torn down.
+        transport = getattr(writer, "transport", None)
+        abort = getattr(transport, "abort", None)
+        if callable(abort):
+            try:
+                abort()
+            except Exception:
+                pass
 
 
 async def _tls_handshake_and_read(

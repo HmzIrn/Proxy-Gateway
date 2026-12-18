@@ -98,7 +98,7 @@ OCI CLI: `~/bin/oci.exe`, profile `DEFAULT`, region `me-example-1`.
 
 - [x] prints current network facts (ssid/bssid/gw mac/subnet/dns)
 - [x] seed list: 3 controls + 5 blocked hosts, `--hosts` arg
-- [x] per host: system DNS resolve, DoH resolve (dns.google), direct TLS handshake + first byte with 2.5 s timeout, optional `--proxy socks5h://127.0.0.1:1081`
+- [x] per host: system DNS resolve, DoH resolve (dns.google), direct TLS handshake + first byte with 2.5 s timeout (later raised to 8 s, see G4), optional `--proxy socks5h://127.0.0.1:1081`
 - [x] verdict per host: `CLEAN` / `SNI_BLOCKED` / `IP_BLOCKED` / `DNS_POISONED` / `UNKNOWN` (+ `dns_state: differ` for geo-DNS, not poisoning)
 - [x] markdown table output; `--json` for tests
 - [x] 39 unit tests with fake transport (no real network in pytest)
@@ -131,7 +131,7 @@ OCI CLI: `~/bin/oci.exe`, profile `DEFAULT`, region `me-example-1`.
 - [x] corrupt-quarantine test; concurrent-write test
 
 ### C3 — prober.py
-- [x] async, semaphore 8, direct TLS probe timeout 2.5 s, `ok` requires handshake + ≥1 byte read
+- [x] async, semaphore 8, direct TLS probe timeout 2.5 s (later raised to 8 s, see G4), `ok` requires handshake + ≥1 byte read
 - [x] proxy probe through `127.0.0.1:1081` (SOCKS5 no-auth, CONNECT by hostname; injectable transport in tests)
 - [x] classification: direct ok → clean; direct fail + proxy ok → `sni-drop` (timeout / tls_error after connect) / `ip-blackhole` (tcp unreachable) / `sni-reset` (reset); both fail → `unknown` with last decision kept
 - [x] `sweep_stale(key, older_than_s)` re-probes stale blocked hosts, merges counters/confidence via `merge_record`
@@ -240,11 +240,46 @@ nothing). `python tools/live_check.py` (UAC elevated) passed every check:
 - [x] shutdown → `clean_shutdown: true`, zero `sing-box.exe` processes, `ProxyGW` removed
 - [x] regressions caught live and fixed: (1) stale/missing ARP made gateway MAC null → different network key; now `ping -n 1 -w 500` primes ARP + per-source MAC cache (`73e3444`). (2) Once TUN came up its default route `ProxyGW` (`172.19.0.0/30`) masqueraded as a new network; now PowerShell excludes `ProxyGW`/`*sing-box*`/`*wintun*`, ipconfig skips tunnel sections, raw read rejects tunnel adapters, and Wi-Fi SSID/BSSID is only attached when the route is wireless (`bbf3ce5`, test added)
 
-## Gate G4 — after Lanes B/C/D — **still open: requires filtered Campus-WiFi + elevated run**
+## Gate G4 — after Lanes B/C/D — **PASSED 2026-12-18 on Campus-WiFi (elevated)**
 
-- [ ] fresh profile + visit a blocked host → fails once → retry works → `networks/<key>.json` contains it with `method: sni-drop`
-- [ ] `rules/<key>.json` contains the host; Clash API shows `chains: ["vm"]` on the next connection
-- [ ] unblocked host stays `direct`
+`python tools\g4_check.py --out ...` from `Campus-WiFi` (`dd115d21b63d`, `10.20.0.0/22`,
+gateway MAC `02:aa:bb:cc:dd:01`), all checks green (`fails: []`):
+
+- [x] fresh profile for `steamcommunity.com` → first direct request hangs/fails (`curl` rc 56 when the
+      learned rule reload restarts sing-box and drops the hung flow) → observer probes and learns it
+- [x] `networks/dd115d21b63d.json` records `steamcommunity.com`: `blocked: true`, `method: "sni-drop"`,
+      `direct_fail: 1`, `proxy_ok: 1`, `confidence: 0.6667`, `resolved_direct: ["203.0.113.9"]`
+- [x] `rules/dd115d21b63d.json` contains `steamcommunity.com`; on the retry the Clash `/connections`
+      sample reports `chains: ["vm"]`
+- [x] unblocked control `example.com` reports `chains: ["direct"]`
+- [x] home profile `84448d3ff901.json` byte-identical (sha256 `<HOME_PROFILE_SHA256>`) — R3 intact
+- [x] clean shutdown: `sing_box_state: stopped`, 0 stray `sing-box.exe`, no `ProxyGW` adapter
+
+Live regressions caught during G4 and fixed (all covered by offline tests):
+
+1. **Suspect detection missed TLS-handshake bytes and lingering flows.** On campus the router lets the
+   TLS handshake complete (`/connections` shows `download: 5606`) and then drops the first
+   application read; and after the client gives up, sing-box keeps the dead flow listed for minutes
+   (never "disappears"). Observer now treats a hung flow (no download growth for > `suspect_grace_s`
+   2 s, total <= `suspect_max_download` 32 KiB, younger than `stall_window_s` 60 s) as a suspect even
+   while still listed; zero-byte fast deaths still count; normal short transfers and old idle
+   keep-alive flows are not probed; our own reload clears tracked flows.
+2. **Probe close could hang ~30 s on a blackholed TLS peer** (`writer.wait_closed()` blocking the
+   observer loop). `_close_writer` now bounds `wait_closed` (`CLOSE_TIMEOUT_S` 0.5 s) and aborts the
+   transport; direct probe deadline is now honored (`3.02 s` measured end-to-end).
+3. **Agent-proxy outbound was routed `direct`.** sing-box 1.14 matches the `inbound/mixed[agent-proxy]`
+   flow against the `process_name ["proxy-agent.exe","python.exe"] → direct` rule when that rule is
+   listed first, so the agent's own proxy probe went direct (sing-box log: inbound/mixed → direct).
+   `inbound ["agent-proxy"] → vm` is now the first routing rule (after sniff); verified
+   `inbound/mixed[agent-proxy] → outbound/vless[vm]` in the sing-box log and `proxy: ok` probes.
+4. **2.5 s direct timeout false-positived slow reachable hosts** (`accounts.google.com`,
+   `www.numerade.com` were learned during diagnostics; direct curl later took 2.1–5.6 s). Direct
+   probe timeout raised to **8 s** (D13 amended); those two records were removed again so only
+   `steamcommunity.com` remains in the campus profile/rules.
+
+Useful campus facts confirmed live: direct `store.steampowered.com` hangs (blocked), direct
+`steamcommunity.com` hangs; `accounts.google.com`, `www.google.com`, `dns.google`,
+`example.com`, `github.com`, `www.numerade.com` respond directly.
 
 ## Gate G6 — after Lane F
 

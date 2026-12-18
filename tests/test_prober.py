@@ -575,3 +575,53 @@ async def test_sweep_stale_tolerates_unparseable_timestamp() -> None:
     results = await Prober(store=store, transport=transport).sweep_stale(CAMPUS_WIFI.key, 3600)
     assert [r.host for r in results] == ["odd.example.com"]
     assert store.profiles[CAMPUS_WIFI.key].domains["odd.example.com"].direct_fail == 1
+
+async def test_close_writer_aborts_when_wait_closed_hangs(monkeypatch) -> None:
+    """A blackholed TLS peer makes wait_closed hang; close must still bound it."""
+
+    from core import prober as prober_mod
+
+    class HangingTransport:
+        aborted = False
+
+        def abort(self) -> None:
+            self.aborted = True
+
+    class HangingWriter:
+        def __init__(self) -> None:
+            self.closed = False
+            self.transport = HangingTransport()
+
+        def close(self) -> None:
+            self.closed = True
+
+        async def wait_closed(self) -> None:
+            await asyncio.sleep(999)
+
+    monkeypatch.setattr(prober_mod, "CLOSE_TIMEOUT_S", 0.05)
+    writer = HangingWriter()
+    started = time.monotonic()
+
+    await prober_mod._close_writer(writer)  # type: ignore[arg-type]
+
+    assert writer.closed is True
+    assert writer.transport.aborted is True
+    assert time.monotonic() - started < 1.0
+
+
+async def test_close_writer_tolerates_errors_and_none() -> None:
+    from core import prober as prober_mod
+
+    class BrokenWriter:
+        closed = False
+
+        def close(self) -> None:
+            self.closed = True
+
+        async def wait_closed(self) -> None:
+            raise OSError("already gone")
+
+    await prober_mod._close_writer(None)
+    writer = BrokenWriter()
+    await prober_mod._close_writer(writer)  # type: ignore[arg-type]
+    assert writer.closed is True

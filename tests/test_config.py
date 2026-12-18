@@ -439,10 +439,13 @@ def test_build_runtime_config_rule_order_and_rule_set(paths, fake_secrets):
     assert rules[i_private]["outbound"] == "direct"
     assert rules[i_dns]["outbound"] == "direct"
 
-    # Exact DECISIONS §4 order: sniff, process -> agent-proxy -> blocked -> private -> dns.
+    # Exact DECISIONS §4 order: sniff, agent-proxy -> process -> blocked -> private -> dns.
+    # The agent inbound must come before the process rule: the agent process's own
+    # proxy connection (python.exe / proxy-agent.exe) enters via agent-proxy and must
+    # go to the VM, not be matched as "agent traffic goes direct".
     assert len(rules) == 6
-    assert (i_process, i_agent, i_blocked, i_private, i_dns) == (1, 2, 3, 4, 5)
-    assert i_process < i_agent < i_blocked < i_private < i_dns
+    assert (i_agent, i_process, i_blocked, i_private, i_dns) == (1, 2, 3, 4, 5)
+    assert i_agent < i_process < i_blocked < i_private < i_dns
 
     rule_set = route["rule_set"]
     assert len(rule_set) == 1

@@ -109,7 +109,7 @@ def control() -> ConnSnapshot:
     return conn(
         "ctrl",
         "example.com",
-        download=5000,
+        download=200_000,
         upload=900,
         started="2026-12-17T00:00:00Z",
     )
@@ -198,7 +198,7 @@ async def test_blocked_connection_is_learned(caplog) -> None:
 
 async def test_working_connection_is_not_probed() -> None:
     h = Harness()
-    working = conn("c1", "cdn.example.com", download=5000, upload=900)
+    working = conn("c1", "cdn.example.com", download=100_000, upload=900)
     ctrl = control()
 
     assert await cycle(h, [working, ctrl], [ctrl]) == ([], [])
@@ -207,6 +207,101 @@ async def test_working_connection_is_not_probed() -> None:
     assert h.store.writes == []
     assert h.ruleset.written == {}
     assert h.controller.reloads == 0
+
+
+async def test_tls_handshake_bytes_still_count_as_failed() -> None:
+    """Campus-WiFi completes TLS and downloads certs before the first-read stall."""
+
+    h = Harness()
+    h.prober.set("steamcommunity.com", "timeout", "ok", "sni-drop")
+    # Real /connections sample from Campus-WiFi: certificates arrived, app data did not.
+    blocked = conn("c1", "steamcommunity.com", download=5606, upload=649)
+    ctrl = control()
+
+    assert await cycle(h, [blocked, ctrl], [ctrl]) == ([], ["steamcommunity.com"])
+
+    assert h.prober.calls == ["steamcommunity.com"]
+    record = h.domains()["steamcommunity.com"]
+    assert record.blocked is True and record.method == "sni-drop"
+    assert h.ruleset.written[KEY] == {"steamcommunity.com"}
+    assert h.controller.reloads == 1
+
+
+async def test_large_payload_above_suspect_threshold_is_not_probed() -> None:
+    h = Harness()
+    h.prober.set("cdn.example.com", "ok", "ok", "clean")
+    working = conn("c1", "cdn.example.com", download=32 * 1024 + 1, upload=900)
+    ctrl = control()
+
+    assert await cycle(h, [working, ctrl], [ctrl]) == ([], [])
+
+    assert h.prober.calls == []
+
+
+async def test_stalled_listed_connection_is_learned_without_disappearing() -> None:
+    """Live evidence: sing-box keeps a hung flow listed after the client left."""
+
+    h = Harness()
+    h.prober.set("steamcommunity.com", "timeout", "ok", "sni-drop")
+    ctrl = control()
+    blocked = conn(
+        "c1",
+        "steamcommunity.com",
+        download=5606,
+        upload=649,
+        started=iso(h.clock()),
+    )
+    h.set_conns(blocked, ctrl)
+
+    assert await h.obs.tick() == []
+    h.clock.advance(1)
+    h.set_conns(blocked, ctrl)
+    assert await h.obs.tick() == []
+    assert h.prober.calls == []
+
+    # 2.5 s with no new bytes: still listed in /connections, yet a suspect.
+    h.clock.advance(1.5)
+    assert await h.obs.tick() == ["steamcommunity.com"]
+    assert h.prober.calls == ["steamcommunity.com"]
+    assert h.domains()["steamcommunity.com"].blocked is True
+    assert h.ruleset.written[KEY] == {"steamcommunity.com"}
+    assert h.controller.reloads == 1
+
+
+async def test_growing_connection_is_not_treated_as_stalled() -> None:
+    h = Harness()
+    h.prober.set("steamcommunity.com", "timeout", "ok", "sni-drop")
+    ctrl = control()
+    started = iso(h.clock())
+
+    for download in (1000, 4000, 9000):
+        h.set_conns(
+            conn("c1", "steamcommunity.com", download=download, started=started),
+            ctrl,
+        )
+        assert await h.obs.tick() == []
+        h.clock.advance(1)
+
+    assert h.prober.calls == []
+
+
+async def test_old_idle_listed_connection_is_not_probed() -> None:
+    h = Harness()
+    h.prober.set("chat.example.com", "timeout", "ok", "sni-drop")
+    old = conn(
+        "c1",
+        "chat.example.com",
+        download=900,
+        started=iso(h.clock() - timedelta(seconds=120)),
+    )
+    h.set_conns(old, control())
+
+    assert await h.obs.tick() == []
+    h.clock.advance(30)
+    h.set_conns(old, control())
+    assert await h.obs.tick() == []
+
+    assert h.prober.calls == []
 
 
 async def test_already_proxied_connection_is_ignored() -> None:
@@ -432,7 +527,7 @@ async def test_lone_failed_connection_is_learned_when_snapshot_empties() -> None
 
 async def test_lone_successful_connection_is_not_probed_when_snapshot_empties() -> None:
     h = Harness()
-    working = conn("c1", "cdn.example.com", download=5000)
+    working = conn("c1", "cdn.example.com", download=200_000)
     h.set_conns(working)
 
     assert await h.obs.tick() == []
@@ -443,6 +538,19 @@ async def test_lone_successful_connection_is_not_probed_when_snapshot_empties() 
     assert h.prober.calls == []
     assert h.store.writes == []
     assert h.controller.reloads == 0
+
+
+async def test_fast_small_transfer_is_not_probed() -> None:
+    """A quick request that delivered payload is churn, not a blocked host."""
+
+    h = Harness()
+    short_lived = conn("c1", "api.example.com", download=1200, started=iso(h.clock()))
+    h.set_conns(short_lived)
+    h.clock.advance(0.2)
+    h.set_conns()
+
+    assert await h.obs.tick() == []
+    assert h.prober.calls == []
 
 
 async def test_reset_prevents_learning_on_controller_restart() -> None:
@@ -707,3 +815,9 @@ def test_constructor_rejects_invalid_arguments() -> None:
         Observer(max_candidates=0, current_key=lambda: None, **parts)
     with pytest.raises(ValueError):
         Observer(debounce_s=-1, current_key=lambda: None, **parts)
+    with pytest.raises(ValueError):
+        Observer(suspect_max_download=-1, current_key=lambda: None, **parts)
+    with pytest.raises(ValueError):
+        Observer(fail_threshold_s=-1, current_key=lambda: None, **parts)
+    with pytest.raises(ValueError):
+        Observer(stall_window_s=0, current_key=lambda: None, **parts)

@@ -2,21 +2,39 @@
 
 Implements requirement R5 (DECISIONS D6).  Every :meth:`Observer.tick` polls the
 engine's connection table (``controller.connections()``), tracks every live
-connection by id, and watches for connections that *disappear* with zero bytes
-downloaded.  Those are suspects: the host is probed once directly and once
-through the local proxy; when the direct path fails and the proxy path works the
-host is recorded as blocked in the current network's profile, the sing-box rule
-set is rewritten and the controller hot-reloads.
+connection by id, and watches for connections that *disappear* after receiving
+only a TLS-handshake-sized amount of data.  Those are suspects: the host is
+probed once directly and once through the local proxy; when the direct path
+fails and the proxy path works the host is recorded as blocked in the current
+network's profile, the sing-box rule set is rewritten and the controller
+hot-reloads.
 
-Suspect timing (DECISIONS D6):
+Suspect timing (DECISIONS D6, corrected against live Campus-WiFi):
 
-* a connection whose last observed download is ``<= fail_threshold_s``
-  (default ``0`` -> exactly zero bytes) is a suspect when
-* its lifetime is greater than ``suspect_grace_s`` (default 2 s: it hung), or
-* its lifetime is shorter than ``short_fail_s`` (default 1 s: it died fast), or
-* its ``started`` timestamp was unparseable and it was seen on a single tick
-  and vanished on the very next one (the only lifetime information we have is
-  one poll interval, so it is treated as a short-lived failure).
+* a connection that **hung** (lifetime greater than ``suspect_grace_s``,
+  default 2 s) is a suspect when it downloaded at most
+  ``suspect_max_download`` bytes (default 32 KiB);
+* a connection that **died fast** (lifetime shorter than ``short_fail_s``,
+  default 1 s) is a suspect only when it downloaded zero bytes;
+* a connection whose ``started`` timestamp was unparseable and that was seen
+  on a single tick and vanished on the very next one (the only lifetime
+  information we have is one poll interval) follows the hung rule.
+
+The byte threshold matters: on Campus-WiFi the router lets the TLS handshake
+complete (certificates are downloaded, ~5-6 KiB in ``/connections``) but drops
+the first application-data read, so the connection hangs with a non-zero
+download.  A strict "download == 0" rule would never learn these hosts.  The
+threshold is only applied to hung connections, so normal short transfers that
+delivered payload are not probed.  A direct probe still distinguishes the case
+(the probe sends a minimal GET and requires an application byte back).
+
+Live stall (added after live Campus-WiFi evidence): when a client gives up on a
+hung connection, sing-box keeps the flow listed in ``/connections`` until its
+own read timeout expires (minutes), so waiting for the connection to disappear
+is not enough.  A listed connection is therefore also a suspect while it is
+younger than ``stall_window_s`` (60 s), has not downloaded a single new byte for
+more than ``suspect_grace_s`` (2 s) and its total download is at most
+``suspect_max_download``.
 
 Other rules:
 
@@ -79,6 +97,11 @@ class _Tracked:
     last_download: int
     last_upload: int
     ticks_seen: int
+    last_growth: datetime | None = None
+
+    def __post_init__(self) -> None:
+        if self.last_growth is None:
+            self.last_growth = self.first_seen
 
 
 def _parse_iso(value: str | None) -> datetime | None:
@@ -192,8 +215,18 @@ class Observer:
         private/special IP literals, ``localhost`` and the VM public address
         are always refused.
     fail_threshold_s:
-        A connection counts as "got no data" when its last observed download
-        is ``<= fail_threshold_s`` (default ``0.0`` -> exactly zero bytes).
+        Deprecated compatibility alias for ``suspect_max_download`` (when set,
+        it overrides the byte threshold).
+    suspect_max_download:
+        A connection counts as "got no useful data" when its last observed
+        download is ``<= suspect_max_download`` bytes (default 32 KiB, enough
+        for a completed TLS handshake/certificate chain).  A direct probe is
+        still required before anything is learned.
+    stall_window_s:
+        A still-listed connection is only considered as a stalled suspect while
+        it is younger than this (default 60 s since start/first seen).  Clash
+        keeps a dead flow listed for minutes until its own read timeout, while
+        older idle keep-alive connections are ignored.
     """
 
     def __init__(
@@ -211,14 +244,24 @@ class Observer:
         debounce_s: float = 60.0,
         max_candidates: int = 5000,
         deny_hosts: Iterable[str] | None = None,
-        fail_threshold_s: float = 0.0,
+        suspect_max_download: int = 32 * 1024,
+        fail_threshold_s: int | None = None,
+        stall_window_s: float = 60.0,
     ) -> None:
         if interval <= 0:
             raise ValueError("interval must be > 0")
-        if suspect_grace_s < 0 or short_fail_s < 0 or debounce_s < 0 or fail_threshold_s < 0:
+        if suspect_grace_s < 0 or short_fail_s < 0 or debounce_s < 0:
             raise ValueError("timing thresholds must be >= 0")
+        if suspect_max_download < 0:
+            raise ValueError("suspect_max_download must be >= 0")
+        if stall_window_s <= 0:
+            raise ValueError("stall_window_s must be > 0")
         if max_candidates < 1:
             raise ValueError("max_candidates must be >= 1")
+        if fail_threshold_s is not None:
+            if fail_threshold_s < 0:
+                raise ValueError("fail_threshold_s must be >= 0")
+            suspect_max_download = int(fail_threshold_s)
 
         self.store = store
         self.prober = prober
@@ -232,7 +275,8 @@ class Observer:
         self.short_fail_s = float(short_fail_s)
         self.debounce_s = float(debounce_s)
         self.max_candidates = int(max_candidates)
-        self.fail_threshold_s = float(fail_threshold_s)
+        self.suspect_max_download = int(suspect_max_download)
+        self.stall_window_s = float(stall_window_s)
 
         self._deny_hosts = {
             normalize_host(item) for item in (deny_hosts or ()) if isinstance(item, str)
@@ -292,26 +336,43 @@ class Observer:
             disappeared.append(self._tracked.pop(conn_id))
 
         for conn_id, snap in current.items():
+            download = int(snap.download or 0)
             existing = self._tracked.get(conn_id)
             if existing is None:
                 self._tracked[conn_id] = _Tracked(
                     first_seen=now,
                     snapshot=snap,
                     started=_parse_iso(snap.started),
-                    last_download=int(snap.download or 0),
+                    last_download=download,
                     last_upload=int(snap.upload or 0),
                     ticks_seen=1,
+                    last_growth=now,
                 )
             else:
                 existing.snapshot = snap
-                existing.last_download = int(snap.download or 0)
+                if download > existing.last_download:
+                    existing.last_growth = now
+                existing.last_download = download
                 existing.last_upload = int(snap.upload or 0)
                 existing.started = _parse_iso(snap.started) or existing.started
                 existing.ticks_seen += 1
 
-        if not disappeared:
+        # Clash keeps a stalled flow listed until its own read timeout expires
+        # (minutes), even after the client gave up.  Treat a live connection
+        # that has not downloaded a single byte since ``suspect_grace_s`` and
+        # stayed below ``suspect_max_download`` as a suspect too.
+        stalled = [
+            tracked
+            for tracked in self._tracked.values()
+            if tracked.last_growth is not None
+            and (now - tracked.last_growth).total_seconds() > self.suspect_grace_s
+            and self._duration(tracked, now) <= self.stall_window_s
+            and tracked.last_download <= self.suspect_max_download
+        ]
+        suspects = disappeared + stalled
+        if not suspects:
             return []
-        return await self._handle_disappeared(disappeared, now)
+        return await self._handle_suspects(suspects, now)
 
     async def run(self) -> None:
         """Tick forever, sleeping ``interval`` seconds between cycles.
@@ -377,13 +438,13 @@ class Observer:
 
     # -- suspect handling ---------------------------------------------
 
-    async def _handle_disappeared(self, disappeared: list[_Tracked], now: datetime) -> list[str]:
+    async def _handle_suspects(self, suspects: list[_Tracked], now: datetime) -> list[str]:
         learned: list[str] = []
         key = self._current_key()
         if key is None:
             logger.debug(
-                "observer: no current network key; skipping %d disappeared connection(s)",
-                len(disappeared),
+                "observer: no current network key; skipping %d suspect connection(s)",
+                len(suspects),
             )
             return []
         profile = self._find_profile(key)
@@ -394,7 +455,7 @@ class Observer:
             normalize_host(item) for item in profile.whitelist if isinstance(item, str)
         }
 
-        for tracked in disappeared:
+        for tracked in suspects:
             snap = tracked.snapshot
             if _is_proxied(snap.chains):
                 logger.debug(
@@ -496,6 +557,9 @@ class Observer:
                 blocked = self.store.blocked_hosts(key_now)
                 self.ruleset.write(key_now, blocked)
                 self.controller.reload()
+                # Our own restart drops every tracked flow; do not re-probe
+                # them as "disappeared" on the next tick.
+                self._tracked.clear()
             except Exception:
                 logger.exception("observer: ruleset write/reload failed for %s", host)
 
@@ -580,18 +644,21 @@ class Observer:
 
     def _is_suspect(
         self,
-        download: int,
+        download_bytes: int,
         duration: float,
         *,
         started_known: bool,
         ticks_seen: int,
     ) -> bool:
-        if download > self.fail_threshold_s:
-            return False
         if duration > self.suspect_grace_s:
-            return True
+            # Hung: a completed TLS handshake (a few KiB of certificates) still
+            # counts as "no payload", but a connection that already moved more
+            # than ``suspect_max_download`` is doing real work.
+            return download_bytes <= self.suspect_max_download
         if duration < self.short_fail_s:
-            return True
+            # Died fast: only a hard zero-byte failure is evidence; a short
+            # transfer that delivered payload is normal request churn.
+            return download_bytes <= 0
         if not started_known and ticks_seen <= 1:
-            return True
+            return download_bytes <= self.suspect_max_download
         return False
