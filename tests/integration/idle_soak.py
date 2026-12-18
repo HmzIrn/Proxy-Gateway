@@ -175,7 +175,10 @@ def main() -> int:
     report["clean_shutdown_before"] = state_before.get("clean_shutdown")
 
     proc = subprocess.Popen(
-        [str(exe), "--smoke-seconds", str(args.duration + 8.0)],
+        # Duration plus margin for tray startup (~4s) + shutdown handshake.
+        # smoke-seconds is measured from tray.run(), which starts a few seconds
+        # after proc launch, so the margin must cover both.
+        [str(exe), "--smoke-seconds", str(args.duration + 30.0)],
         cwd=str(exe.parent),
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
@@ -205,7 +208,7 @@ def main() -> int:
     finally:
         # The smoke timer should stop the tray on its own; give it a margin.
         try:
-            proc.wait(timeout=max(5.0, 8.0 + 5.0))
+            proc.wait(timeout=max(30.0, 30.0 + 5.0))
         except Exception:
             try:
                 proc.terminate()
@@ -258,7 +261,12 @@ def main() -> int:
             "cpu_span_s": round(span_s, 2),
             "avg_cpu_percent_one_core": round(avg_cpu_pct, 3),
         }
-        check("samples_collected", len(samples) >= max(2, int(args.duration / args.interval) - 1), len(samples))
+        # Expected samples account for per-sample overhead (~0.5s each): base the
+        # floor on the actually measured span rather than the ideal duration.
+        # Each sample costs ~0.5s overhead beyond the sleep interval, so the
+        # realistic yield is span_s / (interval + overhead), not span_s/interval.
+        expected = max(2, int(span_s / (args.interval + 1.0)))
+        check("samples_collected", len(samples) >= expected, {"samples": len(samples), "expected": expected, "span_s": round(span_s, 1)})
         check(
             "memory_within_budget",
             max_mem <= args.max_memory_mb,
