@@ -345,6 +345,7 @@ class EngineImpl:
                         self._ruleset,
                         self._controller,
                         current_key=lambda: self._current.key if self._current else None,
+                        deny_hosts=getattr(self._prober, "deny_hosts", None),
                     )
             except Exception as exc:
                 logger.info("observer unavailable (%s); learning loop disabled", exc)

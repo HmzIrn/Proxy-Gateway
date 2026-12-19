@@ -36,7 +36,7 @@ from tools.diagnose import (
 )
 
 GOOD_IPS = ("93.184.216.34", "93.184.216.35")
-OTHER_IPS = ("198.51.100.28", "198.51.100.17")  # a different public CDN edge
+OTHER_IPS = ("104.16.0.1", "104.16.0.2")  # a different public CDN edge
 
 
 def dns_ok(*ips: str) -> DnsAnswer:
@@ -194,7 +194,7 @@ def test_disjoint_public_sets_are_cdn_drift_not_poisoning() -> None:
     assert report.verdict == SNI_BLOCKED
     assert report.dns_state == "differ"
     assert "CDN edge, not poisoning" in report.detail
-    assert "198.51.100.28" in report.detail and "93.184.216.34" in report.detail
+    assert "104.16.0.1" in report.detail and "93.184.216.34" in report.detail
 
 
 def test_dns_not_poisoned_when_sets_overlap() -> None:

@@ -321,22 +321,24 @@ async def test_probe_many_empty() -> None:
 )
 async def test_excluded_hosts_are_never_probed(host: str) -> None:
     transport = FakeTransport()
-    result = await Prober(transport=transport).probe(host)
+    result = await Prober(transport=transport, deny_hosts=["203.0.113.10"]).probe(host)
     assert transport.calls == []
     assert result.method == "unknown"
 
 
 async def test_injected_deny_hosts_are_skipped() -> None:
     transport = FakeTransport()
-    prober = Prober(transport=transport, deny_hosts=["Tunnel.Example.COM"])
+    prober = Prober(
+        transport=transport, deny_hosts=["Tunnel.Example.COM", "203.0.113.10"]
+    )
     result = await prober.probe("tunnel.example.com")
     assert transport.calls == []
     assert result.method == "unknown"
 
-    # The injected list extends, never replaces, the default VM deny entry.
     result = await prober.probe("203.0.113.10")
     assert transport.calls == []
     assert result.method == "unknown"
+    assert "tunnel.example.com" in prober.deny_hosts
 
 
 async def test_host_is_normalised_before_probing() -> None:

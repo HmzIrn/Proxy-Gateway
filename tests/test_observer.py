@@ -577,7 +577,7 @@ async def test_reset_prevents_learning_on_controller_restart() -> None:
 
 
 async def test_excluded_hosts_are_skipped() -> None:
-    h = Harness(deny_hosts=["denied.example.com"])
+    h = Harness(deny_hosts=["denied.example.com", "203.0.113.10"])
     h.store.add_whitelist(KEY, "allowed.example.com")
 
     excluded = [

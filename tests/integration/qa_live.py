@@ -57,7 +57,6 @@ from core.config import (  # noqa: E402
 from core.store import Store  # noqa: E402
 from main import build_engine  # noqa: E402
 
-VM_IP = "203.0.113.10"
 BLOCKED_FRESH = "store.steampowered.com"
 BLOCKED_LEARNED = "steamcommunity.com"
 DIRECT_HOST = "example.com"
@@ -296,7 +295,7 @@ def tcp_reachable(host: str, port: int, timeout: float = 2.0) -> bool:
         return False
 
 
-def firewall_add_block() -> tuple[bool, str]:
+def firewall_add_block(remote_ip: str) -> tuple[bool, str]:
     proc = subprocess.run(
         [
             "netsh",
@@ -307,7 +306,7 @@ def firewall_add_block() -> tuple[bool, str]:
             f"name={FIREWALL_RULE}",
             "dir=out",
             "action=block",
-            f"remoteip={VM_IP}",
+            f"remoteip={remote_ip}",
             "enable=yes",
             "profile=any",
         ],
@@ -382,6 +381,7 @@ def run_main_rows(report: dict[str, Any], check: Any) -> None:
     report["home_profile_sha256_before"] = home_before
 
     secrets = load_secrets(paths, DpapiProtector())
+    server_ip = str(secrets["ip"])
     clash_secret = str(secrets.get("clash_secret") or "")
     if not clash_secret:
         raise RuntimeError("clash_secret missing from secrets.json")
@@ -497,12 +497,12 @@ def run_main_rows(report: dict[str, Any], check: Any) -> None:
 
         # -- Row 8: VM blocked -> vm-down, direct internet unaffected -----
         firewall_remove_block()
-        added, add_detail = firewall_add_block()
+        added, add_detail = firewall_add_block(server_ip)
         report["row8"] = {"firewall_added": added, "add_detail": add_detail}
         try:
             check("row8_firewall_rule_added", added, add_detail)
             if added:
-                blocked = wait_until(lambda: not tcp_reachable(VM_IP, 443, timeout=1.5), timeout=8.0)
+                blocked = wait_until(lambda: not tcp_reachable(server_ip, 443, timeout=1.5), timeout=8.0)
                 report["row8"]["vm_blocked"] = blocked
                 check("row8_vm_unreachable", blocked)
 
@@ -548,7 +548,7 @@ def run_main_rows(report: dict[str, Any], check: Any) -> None:
             firewall_remove_block()
 
         if added:
-            recovered = wait_until(lambda: tcp_reachable(VM_IP, 443, timeout=1.5), timeout=10.0)
+            recovered = wait_until(lambda: tcp_reachable(server_ip, 443, timeout=1.5), timeout=10.0)
             report["row8"]["vm_reachable_after_unblock"] = recovered
             check("row8_vm_reachable_after_unblock", recovered)
             state_up = wait_until(

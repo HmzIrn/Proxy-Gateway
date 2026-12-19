@@ -37,9 +37,6 @@ PROXY_HOST = "127.0.0.1"
 PROXY_PORT = 1081
 MAX_CONCURRENCY = 8
 
-#: Recon VM public address; the agent must never probe/route its own tunnel.
-VM_PUBLIC_IP = "203.0.113.10"
-
 VALID_VERDICTS = {"ok", "timeout", "reset", "dns_bad", "tls_error", "unreachable"}
 _VALID_METHODS = {"clean", "ip-blackhole", "dns-poisoned", "sni-reset", "sni-drop", "unknown"}
 
@@ -391,11 +388,18 @@ class Prober:
         self._store = store
         self._transport = transport or DefaultProbeTransport()
         self._max_concurrency = max_concurrency
-        self._deny_hosts = {normalize_host(item) for item in (deny_hosts or ())}
-        self._deny_hosts.add(normalize_host(VM_PUBLIC_IP))
+        self._deny_hosts = {
+            normalize_host(item) for item in (deny_hosts or ()) if item and normalize_host(item)
+        }
         self._tunnel_dns_resolver = tunnel_dns_resolver
         self._hard_timeout = hard_timeout
         self._clock = clock or _utc_now_iso
+
+    @property
+    def deny_hosts(self) -> tuple[str, ...]:
+        """Normalised hosts this prober must never probe (e.g. the target server)."""
+
+        return tuple(sorted(self._deny_hosts))
 
     # -- public API ----------------------------------------------------
 

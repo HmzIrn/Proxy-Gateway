@@ -174,7 +174,7 @@ def build_engine(
 
     detector = NetworkDetector()
     store = Store(paths.root)
-    prober = Prober(store=store)
+    prober = Prober(store=store, deny_hosts=[str(secrets["ip"])])
     ruleset = RuleSetWriter(paths.rules_dir)
 
     config_writer = make_config_writer(paths, None, secrets, prefs, clash_secret=clash_secret)

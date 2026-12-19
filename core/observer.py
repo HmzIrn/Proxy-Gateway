@@ -76,7 +76,7 @@ from core.contracts import (
     SingBoxController,
     Store,
 )
-from core.prober import VM_PUBLIC_IP, normalize_host
+from core.prober import normalize_host
 
 logger = logging.getLogger(__name__)
 
@@ -281,7 +281,6 @@ class Observer:
         self._deny_hosts = {
             normalize_host(item) for item in (deny_hosts or ()) if isinstance(item, str)
         }
-        self._deny_hosts.add(normalize_host(VM_PUBLIC_IP))
 
         self._tracked: dict[str, _Tracked] = {}
         self._last_probe: dict[str, datetime] = {}

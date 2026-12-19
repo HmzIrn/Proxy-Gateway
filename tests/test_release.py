@@ -55,8 +55,7 @@ def test_build_server_bundle_contains_only_generic_files(tmp_root) -> None:
         joined = b"".join(zf.read(name) for name in names)
         assert b"TOP_SECRET_MARKER" not in joined
         assert b"192.0.2.200" not in joined
-        # Generic README/DEPLOY must not contain the owner's VM IP or OCID.
-        assert b"203.0.113.10" not in joined
+        assert b"ocid1.instance" not in joined
         assert b"ocid1.securitylist" not in joined
         # setup.sh keeps its executable bit in the zip metadata.
         setup_info = zf.getinfo("proxy-gateway-server/setup.sh")

@@ -34,7 +34,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from core.config import AppPaths, load_state, setup_logging  # noqa: E402
+from core.config import AppPaths, DpapiProtector, load_secrets, load_state, setup_logging  # noqa: E402
 from core.store import Store  # noqa: E402
 from main import build_engine  # noqa: E402
 
@@ -98,6 +98,7 @@ def main() -> int:
     paths.ensure()
     setup_logging(paths, "agent")
     logging.getLogger("proxy_gateway").setLevel(logging.INFO)
+    vm_ip = str(load_secrets(paths, DpapiProtector())["ip"])
 
     report: dict[str, object] = {"root": str(paths.root)}
     fails: list[str] = []
@@ -138,26 +139,26 @@ def main() -> int:
         # 3) direct through TUN
         rc, out = curl(["https://ifconfig.me"])
         report["tun_direct_ip"] = out
-        check("tun_direct_not_vm", rc == 0 and bool(out) and out != "203.0.113.10", {"rc": rc, "ip": out})
+        check("tun_direct_not_vm", rc == 0 and bool(out) and out != vm_ip, {"rc": rc, "ip": out})
 
         # 4) agent proxy (mixed 1081) forced to vm
         rc, out = curl(["-x", "http://127.0.0.1:1081", "https://ifconfig.me"], timeout=30.0)
         report["agent_proxy_ip"] = out
-        check("agent_proxy_exits_vm", rc == 0 and out == "203.0.113.10", {"rc": rc, "ip": out})
+        check("agent_proxy_exits_vm", rc == 0 and out == vm_ip, {"rc": rc, "ip": out})
 
         # 5) force_proxy routes TUN traffic for ifconfig.me via vm
         engine.force_proxy(TEST_HOST)
         time.sleep(2.5)
         rc, out = curl(["https://ifconfig.me"], timeout=30.0)
         report["forced_tun_ip"] = out
-        check("force_proxy_routes_via_vm", rc == 0 and out == "203.0.113.10", {"rc": rc, "ip": out})
+        check("force_proxy_routes_via_vm", rc == 0 and out == vm_ip, {"rc": rc, "ip": out})
 
         # 6) never_proxy puts it back on direct
         engine.never_proxy(TEST_HOST)
         time.sleep(2.5)
         rc, out = curl(["https://ifconfig.me"], timeout=30.0)
         report["never_proxy_tun_ip"] = out
-        check("never_proxy_routes_direct", rc == 0 and bool(out) and out != "203.0.113.10", {"rc": rc, "ip": out})
+        check("never_proxy_routes_direct", rc == 0 and bool(out) and out != vm_ip, {"rc": rc, "ip": out})
 
         # 7) observer tick on unfiltered network learns nothing
         net = engine.current_network()

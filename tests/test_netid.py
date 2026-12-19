@@ -1,10 +1,8 @@
-"""Offline tests for :mod:`core.netid` using real captures from this laptop.
+"""Offline tests for :mod:`core.netid` using representative captured shapes.
 
-The ``NETSH_*`` / ``IPCONFIG_ALL`` / ``ARP_GATEWAY`` constants are verbatim
-outputs captured on 2026-12-17 while attached to Campus-WiFi (SSID ``Campus-WiFi``,
-AP BSSID ``02:aa:bb:cc:dd:eb``, ``10.20.0.225/22``, gateway
-``10.20.3.254`` / ``02:aa:bb:cc:dd:01``, DNS ``10.20.0.53, 8.8.8.8``).
-No test here touches the network.
+The ``NETSH_*`` / ``IPCONFIG_ALL`` / ``ARP_GATEWAY`` constants mirror real
+outputs (addresses/MACs are synthetic test data), so no test touches the
+network.
 """
 
 from __future__ import annotations

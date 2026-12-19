@@ -44,7 +44,6 @@ from main import build_engine  # noqa: E402
 
 DEFAULT_HOST = "steamcommunity.com"
 DIRECT_HOST = "example.com"
-VM_IP = "203.0.113.10"
 
 
 def _norm_host(value: object) -> str | None:
