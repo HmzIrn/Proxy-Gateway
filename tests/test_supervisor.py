@@ -662,3 +662,63 @@ def test_connections_auth_failure_does_not_raise_and_is_cached_free(tmp_root):
     assert h.sup.connections() == []
     assert h.sup.connections() == []
     assert len(opener.requests) == 2
+
+
+# ---------------------------------------------------------------------------
+# update_target (tray "Change server")
+# ---------------------------------------------------------------------------
+
+
+def test_update_target_swaps_host_port_secret_and_writer(tmp_root):
+    opener = FakeOpener((200, b'{"connections": []}'))
+    h = Harness(tmp_root, opener=opener)
+    h.sup.start("netKey1")
+    h.sup.health()
+    assert h.connector.calls_to("198.51.100.20", 443)
+
+    new_calls: list[str] = []
+    other_runtime = tmp_root / "other-runtime.json"
+
+    def new_writer(key: str) -> Path:
+        new_calls.append(key)
+        other_runtime.write_text("{}", encoding="utf-8")
+        return other_runtime
+
+    h.sup.update_target(
+        vm_host="203.0.113.99",
+        vm_port=8443,
+        clash_secret="new-clash-secret",
+        config_writer=new_writer,
+    )
+
+    assert h.sup.vm_host == "203.0.113.99"
+    assert h.sup.vm_port == 8443
+    assert h.sup.clash_secret == "new-clash-secret"
+
+    # Cached health was dropped and the probe uses the new target.
+    h.sup.health()
+    assert h.connector.calls_to("203.0.113.99", 8443)
+
+    h.sup.connections()
+    assert opener.requests[-1]["headers"]["Authorization"] == "Bearer new-clash-secret"
+
+    h.sup.reload()
+    assert new_calls == ["netKey1"]
+    assert h.factory.calls[-1][0][3] == str(other_runtime)
+
+
+def test_update_target_rejects_bad_values(tmp_root):
+    h = Harness(tmp_root)
+    with pytest.raises(ValueError, match="vm_host"):
+        h.sup.update_target(vm_host="   ")
+    with pytest.raises(ValueError, match="vm_port"):
+        h.sup.update_target(vm_port=0)
+    with pytest.raises(ValueError, match="vm_port"):
+        h.sup.update_target(vm_port=70000)
+    with pytest.raises(ValueError, match="clash_secret"):
+        h.sup.update_target(clash_secret="")
+    # Nothing was changed by the rejected calls.
+    assert h.sup.vm_host == "198.51.100.20"
+    assert h.sup.vm_port == 443
+    assert h.sup.clash_secret == "test-clash-secret"
+

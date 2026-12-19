@@ -1,4 +1,4 @@
-# VM hardening — Oracle `Tunnel` (203.0.113.10)
+# VM hardening — OpenSSH + fail2ban + firewall (VLESS/Reality host)
 
 Applied 2026-12-17 by Lane A. Everything here is reproducible with
 `sudo bash setup.sh --hardening` (idempotent; the script writes the same files
@@ -9,17 +9,17 @@ and only reloads a service when a file changed).
 Oracle blocks traffic in **two** independent places. A port is reachable only
 when it is open in both.
 
-| Layer | Where | State after Lane A |
+| Layer | Where | State after provisioning |
 |---|---|---|
-| VCN security list | `Default Security List for Proxy-VCN` (`<SECLIST_OCID>`) | ingress TCP 22, TCP 443, ICMP (type 3 code 4) from 0.0.0.0/0, ICMP type 3 from 10.0.0.0/16 — all stateless=false |
+| Cloud security list / firewall | e.g. Oracle VCN security list, AWS security group | ingress TCP 22, TCP 443, ICMP from `0.0.0.0/0` as required — stateless=false |
 | Instance iptables | `/etc/iptables/rules.v4` (iptables-persistent) | `INPUT`: ESTABLISHED/RELATED, ICMP, lo, TCP 22 NEW, **TCP 443 NEW**, then `REJECT --reject-with icmp-host-prohibited` |
 
 Notes:
 
-- `oci network security-list update --ingress-security-rules` **replaces the
-  whole list**. Always `get` first, append, send the complete array back
-  (`setup.sh --vcn` does this, and verifies with a fresh `get`). See
-  `README.md` § "Open firewall / add a port" for the manual commands.
+- Oracle `oci network security-list update --ingress-security-rules` **replaces
+  the whole list**. Always `get` first, append, send the complete array back
+  (`setup.sh --vcn --seclist-ocid <ocid>` does this, and verifies with a fresh
+  `get`). On other providers open the port in the cloud console/CLI.
 - The iptables rule was inserted **above** the trailing `REJECT` (position 5
   when 22 is position 4), then saved with `netfilter-persistent save`. It
   survives reboot (verified: rebooted after provisioning; rules, listener and
@@ -48,10 +48,9 @@ X11Forwarding no
 
 Why a `99-` drop-in: sshd uses the **first** value it reads, and includes
 `sshd_config.d/*.conf` in lexical order, so `99-hardening.conf` is evaluated
-before the other drop-ins and wins. Key-based login for `ubuntu` is untouched
-(`PubkeyAuthentication yes`); the private key stays on the laptop at
-`~/.ssh/id_ed25519` and is never copied into the
-repo.
+before the other drop-ins and wins. Key-based login for the admin user is untouched
+(`PubkeyAuthentication yes`); keep the private key on your workstation and never
+copy it into the repository.
 
 Applied safely:
 
@@ -112,9 +111,8 @@ minimal; the jail is defence in depth (and catches key-guessing noise).
   `RestartSec=3`.
 - Secrets on the VM live only in `/etc/sing-box/` (dir `0700`): `config.json`
   (`0600`, contains the Reality private key and UUID) and `state.env` (`0600`,
-  key/value state used for idempotent re-runs and rotation). A copy of the public
-  credentials lives on the laptop in `deploy/vm/credentials.txt` (gitignored by
-  `**/credentials*`).
+  key/value state used for idempotent re-runs and rotation). Never commit the
+  credentials block; keep only one protected copy if you need it.
 
 ## 5. Not done / out of scope
 
@@ -127,11 +125,11 @@ minimal; the jail is defence in depth (and catches key-guessing noise).
 - No IPv6: the instance has no public IPv6; sing-box listens on `[::]:443`
   dual-stack but only IPv4 is routed to it.
 
-## 6. Verify it yourself (from the laptop)
+## 6. Verify it yourself (from your workstation)
 
-```powershell
-ssh tunnel-vm "sudo sshd -T | grep -E '^(passwordauthentication|permitrootlogin|pubkeyauthentication|maxauthtries) '"
-ssh tunnel-vm "systemctl is-active fail2ban; sudo fail2ban-client status sshd | grep -E 'Currently|Total'"
-ssh tunnel-vm "sudo iptables -S INPUT; sudo ss -tlnp"
-python -c "import socket; s=socket.create_connection(('203.0.113.10',443),timeout=5); print('443 tcp ok'); s.close()"
+```bash
+ssh YOUR_USER@YOUR_VM_IP "sudo sshd -T | grep -E '^(passwordauthentication|permitrootlogin|pubkeyauthentication|maxauthtries) '"
+ssh YOUR_USER@YOUR_VM_IP "systemctl is-active fail2ban; sudo fail2ban-client status sshd | grep -E 'Currently|Total'"
+ssh YOUR_USER@YOUR_VM_IP "sudo iptables -S INPUT; sudo ss -tlnp"
+python -c "import socket; s=socket.create_connection(('YOUR_VM_IP',443),timeout=5); print('443 tcp ok'); s.close()"
 ```

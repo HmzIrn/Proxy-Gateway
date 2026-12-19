@@ -19,9 +19,13 @@ the rule set, and hot-reloads sing-box. A tray icon exposes state and manual con
 
 ## Requirements
 
-- Windows 10/11, Python 3.12
-- Admin rights (TUN adapter)
-- Oracle VM `Tunnel` at `203.0.113.10` (see `DECISIONS.md` §3)
+- **Requirements:** Windows 10/11, Python 3.12
+- **Admin rights:** TUN adapter needs administrator; the built exe carries a
+  `requireAdministrator` manifest (manual launch prompts UAC, logon task runs elevated)
+- **Server:** your own VM running the bundled server-side deployment (VLESS + Reality);
+  change it anytime from the tray menu (**Change server…**) without editing files
+- **Releases:** the tray app (`proxy-agent.exe`) and the server deployment bundle
+  (`proxy-gateway-server-<version>.zip`) are attached to GitHub releases
 
 ## Repository layout
 
@@ -53,8 +57,10 @@ Full build steps and ownership rules live in `CHECKLIST.md` and `DECISIONS.md` �
 python -m core.config import deploy/vm/credentials.txt
 # run from source (elevated shell so sing-box can create the TUN adapter)
 python main.py
-# build dist\proxy-agent.exe (onefile, noconsole, bundles sing-box + wintun)
+# build dist\proxy-agent.exe (onefile, noconsole, UAC admin manifest, bundles sing-box + wintun)
 python deploy\windows\build.py
+# package the server-side deployment bundle for releases
+python deploy\release.py
 # elevated smoke run of the exe (tray appears, exits cleanly after N seconds)
 dist\proxy-agent.exe --smoke-seconds 10
 # live elevated check of TUN capture, agent proxy, force/never-proxy routing

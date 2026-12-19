@@ -641,6 +641,7 @@ def test_tray_menu_structure_uses_controller_state() -> None:
     assert "Pause" in texts
     assert "Force-proxy domain\u2026" in texts
     assert "Never proxy domain\u2026" in texts
+    assert "Change server\u2026" in texts
     assert "Open records folder" in texts
     assert "Reload rules" in texts
     assert "Restart tunnel" in texts
@@ -687,8 +688,146 @@ def test_dialogs_return_cancel_values_when_tk_fails(monkeypatch) -> None:
 
     monkeypatch.setattr(dialogs, "_new_root", boom)
     assert dialogs.ask_domain("Title", "Domain:") is None
+    assert dialogs.ask_server_settings({"ip": "203.0.113.7"}) is None
     assert dialogs.confirm("Title", "Sure?") is False
     assert dialogs.info("Title", "Message") is False
+
+
+# ---------------------------------------------------------------------------
+# TrayController: change target server
+# ---------------------------------------------------------------------------
+
+
+class ServerEngine(FakeEngine):
+    """FakeEngine that supports server settings edits."""
+
+    def __init__(self, *, raise_on_apply: Exception | None = None) -> None:
+        super().__init__()
+        self.current = {
+            "ip": "203.0.113.7",
+            "port": "443",
+            "uuid": "",
+            "public_key": "",
+            "short_id": "",
+            "sni": "www.microsoft.com",
+            "flow": "xtls-rprx-vision",
+            "utls_fingerprint": "chrome",
+        }
+        self.applied: list[dict] = []
+        self.raise_on_apply = raise_on_apply
+
+    def server_settings(self) -> dict:
+        return dict(self.current)
+
+    def update_server_settings(self, values: dict) -> dict:
+        if self.raise_on_apply is not None:
+            raise self.raise_on_apply
+        self.applied.append(dict(values))
+        return {"ip": values["ip"], "port": values["port"]}
+
+
+def valid_server_input(**overrides) -> dict:
+    values = {
+        "ip": "198.51.100.42",
+        "port": "8443",
+        "uuid": "",
+        "public_key": "",
+        "short_id": "",
+        "sni": "www.cloudflare.com",
+        "flow": "xtls-rprx-vision",
+        "utls_fingerprint": "chrome",
+    }
+    values.update(overrides)
+    return values
+
+
+def test_tray_controller_defaults_wired_to_dialogs_functions_checks_ask_server() -> None:
+    app = TrayApp(FakeEngine())
+    assert app.controller._ask_server is dialogs.ask_server_settings
+
+
+def test_change_server_passes_current_values_and_applies() -> None:
+    engine = ServerEngine()
+    seen_initial: list[dict] = []
+
+    def ask_server(initial):
+        seen_initial.append(dict(initial))
+        return valid_server_input()
+
+    controller, records = make_controller(engine, ask_server=ask_server)
+    summary = controller.on_change_server()
+
+    assert seen_initial == [engine.current]
+    assert len(engine.applied) == 1
+    applied = engine.applied[0]
+    assert applied["ip"] == "198.51.100.42"
+    assert applied["port"] == 8443
+    assert applied["security"] == "reality"
+    assert summary == {"ip": "198.51.100.42", "port": 8443}
+    assert records["info"]
+    assert "198.51.100.42:8443" in records["info"][0][1]
+
+
+def test_change_server_cancel_does_not_apply() -> None:
+    engine = ServerEngine()
+    controller, records = make_controller(engine, ask_server=lambda initial: None)
+    assert controller.on_change_server() is None
+    assert engine.applied == []
+    assert records["info"] == []
+
+
+def test_change_server_invalid_input_notifies_and_skips_engine() -> None:
+    engine = ServerEngine()
+    controller, records = make_controller(
+        engine, ask_server=lambda initial: valid_server_input(port="99999")
+    )
+    assert controller.on_change_server() is None
+    assert engine.applied == []
+    assert "Port must be between" in records["info"][0][1]
+
+
+def test_change_server_requires_engine_support() -> None:
+    controller, records = make_controller(
+        FakeEngine(), ask_server=lambda initial: valid_server_input()
+    )
+    assert controller.on_change_server() is None
+    assert "cannot change the target server" in records["info"][0][1]
+
+
+def test_change_server_apply_value_error_notifies() -> None:
+    engine = ServerEngine(raise_on_apply=ValueError("secrets file could not be read"))
+    controller, records = make_controller(
+        engine, ask_server=lambda initial: valid_server_input()
+    )
+    assert controller.on_change_server() is None
+    assert "secrets file could not be read" in records["info"][0][1]
+
+
+def test_change_server_dialog_exception_is_swallowed() -> None:
+    def boom(initial):
+        raise RuntimeError("tk exploded")
+
+    controller, records = make_controller(ServerEngine(), ask_server=boom)
+    assert controller.on_change_server() is None
+    assert records["info"] == []
+
+
+def test_current_server_without_engine_support_returns_empty() -> None:
+    controller, _ = make_controller(FakeEngine())
+    assert controller.current_server() == {}
+
+
+def test_change_server_menu_item_is_wired() -> None:
+    pytest.importorskip("pystray")
+    engine = ServerEngine()
+    controller, _ = make_controller(
+        engine, ask_server=lambda initial: valid_server_input()
+    )
+    app = TrayApp(engine, controller=controller)
+    menu = app._build_menu()
+    item = next(i for i in menu.items if i.text == "Change server\u2026")
+    item(None)
+    assert len(engine.applied) == 1
 
 
 # ---------------------------------------------------------------------------

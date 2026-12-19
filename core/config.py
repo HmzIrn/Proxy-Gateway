@@ -641,6 +641,134 @@ def summarize_secrets(secrets: Mapping[str, Any]) -> dict[str, Any]:
 
 
 # ---------------------------------------------------------------------------
+# Server settings (tray dialog / manual entry, no credentials.txt needed)
+# ---------------------------------------------------------------------------
+
+SERVER_FIELDS = (
+    "ip",
+    "port",
+    "uuid",
+    "public_key",
+    "short_id",
+    "sni",
+    "flow",
+    "utls_fingerprint",
+    "security",
+    "protocol",
+    "transport",
+)
+
+_SERVER_DEFAULTS = {
+    "flow": "xtls-rprx-vision",
+    "utls_fingerprint": "chrome",
+    "security": "reality",
+    "protocol": "vless",
+    "transport": "tcp",
+}
+_UUID_RE = re.compile(
+    r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+)
+_SHORT_ID_RE = re.compile(r"^[0-9a-fA-F]{0,16}$")
+
+
+def validate_server_settings(
+    values: Mapping[str, Any], *, allow_blank_secrets: bool = False
+) -> dict[str, Any]:
+    """Validate and normalise server settings entered in the tray dialog.
+
+    Returns a dict with ``ip``, ``port`` (int), ``uuid``, ``public_key``,
+    ``short_id``, ``sni`` and the optional fields (``flow``,
+    ``utls_fingerprint``, ``security``, ``protocol``, ``transport``) filled with
+    their defaults.  Raises ``ValueError`` with a message suitable for a dialog.
+
+    With ``allow_blank_secrets=True`` empty ``uuid`` / ``public_key`` /
+    ``short_id`` / ``sni`` are accepted as "keep the stored value" (used by the
+    tray before :class:`core.server.ServerSettingsManager` merges them).
+    """
+
+    if not isinstance(values, Mapping):
+        raise ValueError("server settings must be a mapping")
+
+    def required(name: str, label: str, allow_blank: bool = False) -> str:
+        raw = values.get(name)
+        text = str(raw).strip() if raw is not None else ""
+        if not text:
+            if allow_blank:
+                return ""
+            raise ValueError(f"{label} is required")
+        if any(ch.isspace() for ch in text):
+            raise ValueError(f"{label} must not contain spaces")
+        return text
+
+    ip = required("ip", "Server address")
+    if "://" in ip or "/" in ip or ":" in ip and not _is_ipv6_literal(ip):
+        raise ValueError("Server address must be an IP or hostname, not a URL")
+
+    try:
+        port = int(str(values.get("port", "")).strip())
+    except (TypeError, ValueError) as exc:
+        raise ValueError("Port must be a number between 1 and 65535") from exc
+    if not (1 <= port <= 65535):
+        raise ValueError("Port must be between 1 and 65535")
+
+    uuid = required("uuid", "UUID", allow_blank_secrets)
+    if uuid and not _UUID_RE.match(uuid):
+        raise ValueError("UUID must look like xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx")
+
+    public_key = required("public_key", "Public key", allow_blank_secrets)
+    if public_key and len(public_key) < 16:
+        raise ValueError("Public key looks too short")
+
+    short_id = str(values.get("short_id") or "").strip()
+    if short_id and not _SHORT_ID_RE.match(short_id):
+        raise ValueError("Short ID must be 0-16 hexadecimal characters")
+
+    sni = required("sni", "SNI", allow_blank_secrets)
+    if sni and (len(sni) > 253 or "." not in sni):
+        raise ValueError("SNI must be a hostname such as www.microsoft.com")
+
+    result: dict[str, Any] = {
+        "ip": ip,
+        "port": port,
+        "uuid": uuid,
+        "public_key": public_key,
+        "short_id": short_id,
+        "sni": sni,
+    }
+    for key, default in _SERVER_DEFAULTS.items():
+        raw = values.get(key)
+        text = str(raw).strip() if raw is not None else ""
+        result[key] = text or default
+    if values.get("singbox_version"):
+        result["singbox_version"] = str(values["singbox_version"])
+    return result
+
+
+def _is_ipv6_literal(text: str) -> bool:
+    import ipaddress
+
+    try:
+        ipaddress.IPv6Address(text)
+        return True
+    except ValueError:
+        return False
+
+
+def merge_server_settings(
+    existing: Mapping[str, Any], updates: Mapping[str, Any]
+) -> dict[str, Any]:
+    """Return ``existing`` with validated server fields replaced, secrets kept.
+
+    ``clash_secret`` (and any other non-server key) is preserved so changing the
+    target server never invalidates the local Clash API secret.
+    """
+
+    merged = dict(existing)
+    merged.update(validate_server_settings(updates))
+    return merged
+
+
+# ---------------------------------------------------------------------------
 # Runtime sing-box config builder
 # ---------------------------------------------------------------------------
 

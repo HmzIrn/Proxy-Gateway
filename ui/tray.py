@@ -27,9 +27,11 @@ import logging
 import os
 import re
 import threading
+from collections.abc import Mapping
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from core.config import validate_server_settings
 from core.contracts import Engine
 
 __all__ = [
@@ -190,6 +192,7 @@ class TrayController:
         clipboard=None,
         records_dir: Path | None = None,
         info=None,
+        ask_server=None,
     ) -> None:
         self.engine = engine
         self._prompt = prompt
@@ -197,6 +200,7 @@ class TrayController:
         self._open_folder = open_folder
         self._clipboard = clipboard
         self._info = info
+        self._ask_server = ask_server
         self.records_dir = Path(records_dir) if records_dir is not None else default_records_dir()
 
     # -- state helpers (never raise) ---------------------------------------
@@ -295,6 +299,69 @@ class TrayController:
             return None
         self.engine.never_proxy(host)
         return host
+
+    # -- target server -----------------------------------------------------
+
+    def current_server(self) -> dict:
+        """Non-secret server values from the engine (empty when unavailable)."""
+
+        getter = getattr(self.engine, "server_settings", None)
+        if not callable(getter):
+            return {}
+        try:
+            values = getter()
+        except Exception:
+            _log.debug("engine.server_settings raised", exc_info=True)
+            return {}
+        return dict(values) if isinstance(values, Mapping) else {}
+
+    def on_change_server(self) -> dict | None:
+        """Edit the target VM, persist it via the engine, restart the tunnel."""
+
+        initial = self.current_server()
+        asker = self._ask_server
+        try:
+            if asker is not None:
+                raw = asker(initial)
+            else:
+                from ui import dialogs
+
+                raw = dialogs.ask_server_settings(initial)
+        except Exception:
+            _log.debug("server dialog failed", exc_info=True)
+            return None
+        if not isinstance(raw, Mapping):
+            return None
+
+        try:
+            values = validate_server_settings(raw, allow_blank_secrets=True)
+        except ValueError as exc:
+            self._notify(f"Server settings not applied:\n\n{exc}")
+            return None
+
+        apply_fn = getattr(self.engine, "update_server_settings", None)
+        if not callable(apply_fn):
+            self._notify(
+                "This build cannot change the target server from the tray.\n\n"
+                "Re-import credentials.txt instead."
+            )
+            return None
+        try:
+            summary = apply_fn(values)
+        except ValueError as exc:
+            self._notify(f"Server settings not applied:\n\n{exc}")
+            return None
+        except Exception as exc:  # pragma: no cover - defensive
+            _log.debug("update_server_settings raised", exc_info=True)
+            self._notify(f"Server settings not applied:\n\n{exc}")
+            return None
+
+        label = f"{values['ip']}:{values['port']}"
+        self._notify(
+            f"Target server changed to {label}.\n\n"
+            "The tunnel restarts now; active connections will briefly drop."
+        )
+        return dict(summary) if isinstance(summary, Mapping) else values
 
     def on_open_records(self) -> Path:
         path = self.records_dir
@@ -442,6 +509,7 @@ class TrayApp:
             prompt=dialogs.ask_domain,
             confirm=dialogs.confirm,
             info=dialogs.info,
+            ask_server=dialogs.ask_server_settings,
             records_dir=records_dir,
         )
         self.refresh_interval = float(refresh_interval)
@@ -477,6 +545,7 @@ class TrayApp:
             pystray.MenuItem("Force-proxy domain\u2026", self._safe_action(c.on_force_proxy)),
             pystray.MenuItem("Never proxy domain\u2026", self._safe_action(c.on_never_proxy)),
             pystray.Menu.SEPARATOR,
+            pystray.MenuItem("Change server\u2026", self._safe_action(c.on_change_server)),
             pystray.MenuItem("Open records folder", self._safe_action(c.on_open_records)),
             pystray.MenuItem("Reload rules", self._safe_action(c.on_reload_rules)),
             pystray.MenuItem("Restart tunnel", self._safe_action(c.on_restart_tunnel)),

@@ -179,6 +179,52 @@ def test_build_engine_generates_clash_secret_when_absent(temp_root) -> None:
     assert len(engine._controller.clash_secret) == 32
 
 
+def test_build_engine_exposes_server_settings_and_updates_controller(temp_root) -> None:
+    from core.config import load_secrets
+
+    paths = AppPaths(temp_root)
+    protector = FakeProtector()
+    save_secrets(paths, _secret_values(), protector)
+    engine = agent_main.build_engine(paths, protector=protector, prefs=Prefs())
+    controller = engine._controller
+    old_clash = controller.clash_secret
+
+    current = engine.server_settings()
+    assert current["ip"] == "203.0.113.7"
+    assert current["port"] == "443"
+    assert current["uuid"] == ""
+    assert current["public_key"] == ""
+
+    summary = engine.update_server_settings(
+        {
+            "ip": "198.51.100.42",
+            "port": "8443",
+            "uuid": "",
+            "public_key": "",
+            "short_id": "",
+            "sni": "www.microsoft.com",
+            "flow": "xtls-rprx-vision",
+            "utls_fingerprint": "chrome",
+        }
+    )
+
+    assert summary["ip"] == "198.51.100.42"
+    assert summary["port"] == 8443
+    assert controller.vm_host == "198.51.100.42"
+    assert controller.vm_port == 8443
+    assert controller.clash_secret == old_clash
+    stored = load_secrets(paths, protector)
+    assert stored["ip"] == "198.51.100.42"
+    assert stored["port"] == 8443
+    assert stored["uuid"] == "00000000-0000-4000-8000-000000000001"
+    assert stored["clash_secret"] == old_clash
+    # The rebuilt config writer renders the new endpoint.
+    rendered_path = controller._config_writer("cafe00000001")
+    text = rendered_path.read_text(encoding="utf-8")
+    assert "198.51.100.42" in text
+    assert "8443" in text
+
+
 def test_main_missing_secrets_returns_2(temp_root, monkeypatch) -> None:
     api = FakeMutexApi(handle=7, last_error=0)
     guard = agent_main.SingleInstance("Local\\TestMutex", api=api)

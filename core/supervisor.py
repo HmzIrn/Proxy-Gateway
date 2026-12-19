@@ -492,6 +492,41 @@ class SingBoxSupervisor:
         with self._lock:
             self.state = "stopped"
 
+    def update_target(
+        self,
+        *,
+        vm_host: str | None = None,
+        vm_port: int | None = None,
+        config_writer: Callable[[str], Path] | None = None,
+        clash_secret: str | None = None,
+    ) -> None:
+        """Point the supervisor at a different VM / config writer.
+
+        Called after the tray edits the target server.  The caller is
+        responsible for re-rendering and restarting (``reload()``); this method
+        only swaps the target fields and drops the cached health result.
+        """
+
+        with self._lock:
+            if vm_host is not None:
+                host = str(vm_host).strip()
+                if not host:
+                    raise ValueError("vm_host must not be empty")
+                self.vm_host = host
+            if vm_port is not None:
+                port = int(vm_port)
+                if not (1 <= port <= 65535):
+                    raise ValueError("vm_port must be between 1 and 65535")
+                self.vm_port = port
+            if config_writer is not None:
+                self._config_writer = config_writer
+            if clash_secret is not None:
+                secret = str(clash_secret)
+                if not secret:
+                    raise ValueError("clash_secret must not be empty")
+                self.clash_secret = secret
+            self._health_cache = None
+
     # -- monitor / restart policy --------------------------------------
 
     def _backoff_delay(self, index: int) -> float:

@@ -29,6 +29,7 @@ for name in ("sing-box.exe", "wintun.dll"):
         binaries.append((str(candidate), "singbox"))
 
 icon_path = ROOT / "build" / "proxy-agent.ico"
+manifest_path = ROOT / "deploy" / "windows" / "proxy-agent.manifest"
 
 hiddenimports = [
     "ui.tray",
@@ -78,4 +79,8 @@ exe = EXE(
     codesign_identity=None,
     entitlements_file=None,
     icon=str(icon_path) if icon_path.exists() else None,
+    manifest=str(manifest_path) if manifest_path.exists() else None,
+    # PyInstaller rewrites <requestedExecutionLevel> from uac_admin, so both the
+    # manifest (requireAdministrator) and this flag are required for elevation.
+    uac_admin=True,
 )

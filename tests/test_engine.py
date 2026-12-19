@@ -63,7 +63,7 @@ class Env:
 
 def make_env(tmp_root: Path, *, net: NetworkId | None = CAMPUS_WIFI, controller=None,
              observer_factory=None, poll_interval: float = 5.0,
-             observer_interval: float = 1.0) -> Env:
+             observer_interval: float = 1.0, server_manager=None) -> Env:
     paths = AppPaths(tmp_root).ensure()
     detector = FakeDetector(net)
     store = Store(root=tmp_root)
@@ -83,6 +83,7 @@ def make_env(tmp_root: Path, *, net: NetworkId | None = CAMPUS_WIFI, controller=
         poll_interval=poll_interval,
         observer_interval=observer_interval,
         on_state_change=states.append,
+        server_manager=server_manager,
     )
     return Env(tmp_root, paths, detector, store, ruleset, controller, prober, observer, engine, states)
 
@@ -711,3 +712,96 @@ def test_observer_not_ticked_while_paused(tmp_root):
     time.sleep(0.15)
     assert env.observer.ticks == ticks_at_pause
     env.engine.shutdown()
+
+
+# ---------------------------------------------------------------------------
+# target server settings
+# ---------------------------------------------------------------------------
+
+
+class FakeServerManager:
+    def __init__(self) -> None:
+        self.values = {
+            "ip": "203.0.113.7",
+            "port": "443",
+            "uuid": "",
+            "public_key": "",
+            "short_id": "",
+            "sni": "www.microsoft.com",
+            "flow": "xtls-rprx-vision",
+            "utls_fingerprint": "chrome",
+        }
+        self.applied: list[dict] = []
+        self.error: Exception | None = None
+
+    def current(self) -> dict:
+        return dict(self.values)
+
+    def apply(self, values: dict) -> dict:
+        if self.error is not None:
+            raise self.error
+        self.applied.append(dict(values))
+        return {"ip": values["ip"], "port": values["port"]}
+
+
+def test_server_settings_without_manager_is_empty_and_raises_on_update(tmp_root):
+    env = make_env(tmp_root)
+    assert env.engine.server_settings() == {}
+    with pytest.raises(ValueError, match="not supported"):
+        env.engine.update_server_settings({"ip": "198.51.100.4"})
+
+
+def test_update_server_settings_applies_and_reloads_active_tunnel(tmp_root):
+    manager = FakeServerManager()
+    env = make_env(tmp_root, server_manager=manager)
+    seed_blocked(env.store, CAMPUS_WIFI, ["steamcommunity.com"])
+    env.engine.poll_once()
+    reloads_before = env.controller.reloads
+
+    values = dict(manager.values, ip="198.51.100.42", port="8443")
+    summary = env.engine.update_server_settings(values)
+
+    assert env.engine.server_settings()["ip"] == "203.0.113.7"  # engine reads manager
+    assert manager.applied == [values]
+    assert summary == {"ip": "198.51.100.42", "port": "8443"}
+    assert env.controller.reloads == reloads_before + 1
+    assert env.engine.state == "active"
+
+
+def test_update_server_settings_while_paused_does_not_reload(tmp_root):
+    manager = FakeServerManager()
+    env = make_env(tmp_root, server_manager=manager)
+    seed_blocked(env.store, CAMPUS_WIFI, ["steamcommunity.com"])
+    env.engine.poll_once()
+    env.engine.pause()
+    reloads_before = env.controller.reloads
+
+    env.engine.update_server_settings(dict(manager.values, ip="198.51.100.42"))
+
+    assert manager.applied
+    assert env.controller.reloads == reloads_before
+    assert env.engine.state == "paused"
+
+
+def test_update_server_settings_before_network_does_not_reload(tmp_root):
+    manager = FakeServerManager()
+    env = make_env(tmp_root, net=None, server_manager=manager)
+
+    env.engine.update_server_settings(dict(manager.values, ip="198.51.100.42"))
+
+    assert manager.applied
+    assert env.controller.reloads == 0
+
+
+def test_update_server_settings_propagates_validation_error_without_reload(tmp_root):
+    manager = FakeServerManager()
+    manager.error = ValueError("Port must be between 1 and 65535")
+    env = make_env(tmp_root, server_manager=manager)
+    seed_blocked(env.store, CAMPUS_WIFI, ["steamcommunity.com"])
+    env.engine.poll_once()
+    reloads_before = env.controller.reloads
+
+    with pytest.raises(ValueError, match="Port must be between"):
+        env.engine.update_server_settings(dict(manager.values, port="0"))
+
+    assert env.controller.reloads == reloads_before

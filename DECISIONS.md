@@ -285,6 +285,32 @@ the schema for other networks.
 **Reasoning:** Keep the schema general; the prober's output on this network must be
 literally the observed failure (`timeout` during handshake/read → `sni-drop`).
 
+### D15 — Elevation: `requireAdministrator` UAC manifest in the build
+**Decision:** The PyInstaller build embeds a Windows manifest with
+`requestedExecutionLevel level="requireAdministrator"` (`deploy/windows/proxy-agent.manifest`,
+wired through `EXE(..., manifest=..., uac_admin=True)` in `proxy-agent.spec` — PyInstaller
+rewrites the level attribute from `uac_admin`, so the flag is required too).
+**Reasoning:** sing-box TUN needs administrator rights; launching the exe unelevated fails with
+`FATAL configure tun interface: Access is denied` and the engine reports `error`. With the
+manifest, a manual launch prompts for elevation (UAC) and the logon Task Scheduler task starts
+it elevated silently. `install_task.ps1` / scheduled task remain the no-prompt autostart path.
+
+### D16 — Target server editable from the tray (no hand-edited files)
+**Decision:** The tray menu has **Change server…** (`TrayController.on_change_server`,
+`ui/dialogs.ask_server_settings`). The dialog collects address, port, UUID, Reality public key,
+short ID, SNI, flow and uTLS fingerprint; blank UUID / public key / short ID fields keep the
+stored values. Input is validated exactly like `credentials.txt`
+(`core.config.validate_server_settings`, `allow_blank_secrets=True` for the dialog pass), then
+`core.server.ServerSettingsManager` merges it over the existing DPAPI-protected `secrets.json`,
+preserves `clash_secret` and re-encrypts at rest. `SingBoxSupervisor.update_target()` swaps
+`vm_host` / `vm_port` / config writer / Clash secret, and `EngineImpl.update_server_settings()`
+re-renders the runtime config and reloads (restart-in-place) the tunnel. Secret fields are never
+prefilled in the dialog, logged, or returned by summaries.
+**Deployment:** `deploy/vm/setup.sh` accepts `--public-ip` and `--seclist-ocid` (generic bundle:
+`--seclist-ocid` required for `--vcn`, no personal IP/OCID defaults). `deploy/release.py` zips
+`DEPLOY.md` (as `README.md`), `setup.sh`, `server.json.tpl`, `hardening.md` and `VERSION.txt`
+into `dist/proxy-gateway-server-<version>.zip`; `credentials*` / `*.env` are never included.
+
 ---
 
 ## 6. Frozen interfaces
@@ -413,3 +439,5 @@ no lane copies secrets or SSH keys into the repo.
 | 2026-12-18 | Gate G4 passed on Campus-WiFi (elevated `tools/g4_check.py`): fresh `dd115d21b63d` profile -> direct `steamcommunity.com` hangs -> observer learns `method: sni-drop` -> rule set rewritten -> retry `chains: ["vm"]`, control `example.com` `chains: ["direct"]`; home profile `84448d3ff901` byte-identical. Fixed live: observer hung-flow/TLS-handshake suspect detection (32 KiB + live stall window, reload clears tracked flows), `_close_writer` 0.5 s bound + abort (`wait_closed` hung ~30 s), `agent-proxy` inbound rule moved before `process_name` (agent proxy had gone direct), direct probe timeout 2.5 s -> 8 s (slow reachable hosts false-positived; two records removed). 3 new observer tests + prober close tests + config order test; full suite green |
 | 2026-12-18 | Lane F live QA on Campus-WiFi (`tests/integration/qa_live.py`, elevated): rows 1, 2/3, 8, 10, 12 green. Fresh `store.steampowered.com` first direct failure (rc 56) -> learned `sni-drop` (`direct_fail:1`, `proxy_ok:1`) -> retry 200 `chains:["vm"]`; Steam CDN header images 200 `chains:["direct"]`; temporary firewall block of `203.0.113.10` -> state `vm-down`, tray `#d33a2c`, `example.com` still direct, unblock -> `active` + blocked host 200; corrupt profile quarantine verified live + engine startup integration test. `tools/diagnose.py` default timeout fixed 2.5 s -> 8 s (at 2.5 s concurrent seed probes misclassified slow `CLEAN` controls); default run now reproduces recon: 3 CLEAN + 5 SNI_BLOCKED. `dist\proxy-agent.exe` rebuilt with latest config/code. Still open: manual rows 4 (Steam client login/download, real browser Epic), 5/6/7 (second network/hotspot), 9 (autostart task install + cold reboot), 11 (30 min idle soak) |
 | 2026-12-18 | Fixed autostart task registration: `New-ScheduledTaskAction` rejects an empty `-Argument` (`ValidateNotNullOrEmpty`), which made `deploy/windows/install_task.ps1` fail with `ParameterArgumentValidationError`; `ui/autostart.build_task_script` and the deploy script now omit `-Argument` when no arguments are passed. Tests updated (`test_build_task_script_empty_args_and_default_user`, `test_install_task_ps1_contents`) |
+| 2026-12-19 | Lane F elevated reruns: task `ProxyGateway` registered (`registered=True state=Ready`), smoke exe exit 0 with no strays; live QA 32/33 (only `row8_blocked_works_after_recovery` failed once); user cold reboot confirmed tray auto-started via scheduled task with no UAC prompt (row 9); user confirmed Steam and Epic open through the tunnel when elevated (row 4 manual; Epic slow is expected on the E2.1.Micro). Idle soak 30 min: max working set 130.48 MB, avg CPU 2.73% one core (within budgets); harness timer/count race fixed afterward but not rerun live |
+| 2026-12-19 | Added D15 admin manifest (`deploy/windows/proxy-agent.manifest` + spec `manifest=`); added D16 tray **Change server…** (`core/server.py`, `ui/dialogs.py`, `ui/tray.py`, `core/supervisor.update_target`, `EngineImpl.update_server_settings`, `main.build_engine` wiring); generic server deploy flags (`--public-ip`, `--seclist-ocid`) and `deploy/vm/DEPLOY.md`; `deploy/release.py` server bundle packager + tests; offline test suite green |

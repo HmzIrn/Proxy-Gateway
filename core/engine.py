@@ -95,6 +95,7 @@ class EngineImpl:
         poll_interval: float = 5.0,
         observer_interval: float = 1.0,
         on_state_change: Callable[[str], None] | None = None,
+        server_manager: Any = None,
     ) -> None:
         if poll_interval <= 0:
             raise ValueError("poll_interval must be > 0")
@@ -108,6 +109,7 @@ class EngineImpl:
         self._paths = paths or AppPaths()
         self._observer_factory = observer_factory
         self._clock = clock or _utc_now_iso
+        self._server_manager = server_manager
         self.poll_interval = float(poll_interval)
         self.observer_interval = float(observer_interval)
         self._on_state_change = on_state_change
@@ -585,6 +587,50 @@ class EngineImpl:
                 self._start_tunnel_locked()
             self._refresh_state_locked()
         self._notify_state()
+
+    def server_settings(self) -> dict[str, Any]:
+        """Non-secret current target-server values for the tray dialog."""
+
+        manager = self._server_manager
+        if manager is None:
+            return {}
+        current = getattr(manager, "current", None)
+        if not callable(current):
+            return {}
+        try:
+            values = current()
+        except Exception:
+            logger.debug("could not read server settings", exc_info=True)
+            return {}
+        return dict(values) if isinstance(values, Mapping) else {}
+
+    def update_server_settings(self, values: Mapping[str, Any]) -> dict[str, Any]:
+        """Persist new target-server settings and restart the tunnel.
+
+        ``values`` may leave UUID / public key / short ID blank to keep the
+        stored ones.  Raises ``ValueError`` for invalid input or when no server
+        manager is configured (e.g. the fake engine in tests).
+        """
+
+        manager = self._server_manager
+        if manager is None:
+            raise ValueError("changing the target server is not supported by this engine")
+        apply_fn = getattr(manager, "apply", None)
+        if not callable(apply_fn):
+            raise ValueError("server manager cannot apply settings")
+
+        summary = apply_fn(values)
+        with self._lock:
+            if self._current is not None and self._started_controller and not self._paused:
+                try:
+                    self._controller.reload()
+                except Exception:
+                    logger.exception("controller reload failed after server change")
+            self._last_health = None
+            self._check_health_locked()
+            self._refresh_state_locked()
+        self._notify_state()
+        return dict(summary) if isinstance(summary, Mapping) else {}
 
     def current_network(self) -> NetworkId | None:
         with self._lock:

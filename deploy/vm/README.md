@@ -22,8 +22,9 @@ that carries proxied traffic for the Proxy Gateway.
 | `setup.sh` | **Idempotent** provisioning script run on the VM as root (A1 iptables + optional VCN, A2 BBR + sing-box, A3 keys/config/systemd, optional A5 hardening). Safe to re-run; keeps keys unless `--rotate`. |
 | `server.json.tpl` | sing-box server config template with `{{PORT}}`, `{{UUID}}`, `{{SNI}}`, `{{PRIVATE_KEY}}`, `{{SHORT_ID}}` placeholders. Rendered by `setup.sh`. |
 | `hardening.md` | SSH/fail2ban/firewall hardening notes + verification commands. |
+| `DEPLOY.md` | Standalone deployment guide packaged into the GitHub release server bundle (generic, no owner-specific details). |
 | `credentials.txt` | **SECRET, gitignored** (`**/credentials*`). Final credentials of the live VM, `key=value` lines: `ip`, `port`, `uuid`, `public_key`, `short_id`, `sni`, `sing_box_version`, plus `protocol`, `transport`, `flow`, `security`, `utls_fingerprint`. Never commit; never paste into tickets/logs. |
-| `README.md` | This file. |
+| `README.md` | This file (internal notes for the original VM). |
 
 Client side (Lane B) consumes `credentials.txt` as-is. The matching sing-box
 client outbound is:
@@ -114,11 +115,12 @@ What the script does, in order (each step skips work already done):
 7. **hardening** (with `--hardening`) — § hardening below.
 8. Prints the credentials block at the end.
 
-Flags: `--vcn` (also open the VCN security list, needs `oci` CLI on PATH),
-`--hardening` (sshd drop-in + fail2ban), `--rotate` (new keypair + UUID +
-short_id, restarts service), `--sni HOST`, `--port N`, `--version X.Y.Z`,
-`--tpl PATH`, `--creds-out PATH`, `--print-creds` (print current credentials
-only), `--help`.
+Flags: `--vcn --seclist-ocid OCID` (also open the VCN security list, needs
+`oci` CLI on PATH), `--hardening` (sshd drop-in + fail2ban), `--rotate` (new
+keypair + UUID + short_id, restarts service), `--sni HOST`, `--port N`,
+`--public-ip IP` (address printed in credentials; auto-detected when omitted),
+`--version X.Y.Z`, `--tpl PATH`, `--creds-out PATH`, `--print-creds` (print
+current credentials only), `--help`.
 
 ### 3. Collect credentials into `deploy/vm/credentials.txt`
 

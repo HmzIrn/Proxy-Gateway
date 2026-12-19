@@ -39,6 +39,7 @@ from core.engine import EngineImpl
 from core.netid import NetworkDetector
 from core.prober import Prober
 from core.ruleset import RuleSetWriter
+from core.server import ServerSettingsManager
 from core.store import Store
 from core.supervisor import SingBoxSupervisor
 
@@ -188,6 +189,23 @@ def build_engine(
         clash_port=prefs.clash_port,
         log_path=paths.logs_dir / "sing-box.log",
     )
+
+    def _apply_server(updated: dict[str, Any]) -> None:
+        """Rebuild the runtime config for a newly saved target server."""
+
+        new_secret = str(updated["clash_secret"])
+        new_writer = make_config_writer(
+            paths, None, updated, prefs, clash_secret=new_secret
+        )
+        controller.update_target(
+            vm_host=str(updated["ip"]),
+            vm_port=int(updated["port"]),
+            config_writer=new_writer,
+            clash_secret=new_secret,
+        )
+
+    server_manager = ServerSettingsManager(paths, protector, on_apply=_apply_server)
+
     return EngineImpl(
         detector,
         store,
@@ -195,6 +213,7 @@ def build_engine(
         ruleset,
         controller,
         paths=paths,
+        server_manager=server_manager,
     )
 
 

@@ -22,7 +22,8 @@
 #   sudo bash setup.sh --rotate              # new Reality keypair + UUID + short_id
 #   sudo bash setup.sh --sni www.cloudflare.com
 #   sudo bash setup.sh --port 8443
-#   sudo bash setup.sh --vcn                 # also open VCN security list
+#   sudo bash setup.sh --public-ip 203.0.113.10   # IP printed in credentials
+#   sudo bash setup.sh --vcn --seclist-ocid <ocid>  # also open VCN security list
 #   sudo bash setup.sh --hardening           # also harden sshd + install fail2ban
 #   sudo bash setup.sh --creds-out /root/credentials.txt
 #   sudo bash setup.sh --print-creds         # only print current credentials
@@ -32,8 +33,8 @@ set -euo pipefail
 SING_BOX_VERSION="${SING_BOX_VERSION:-1.14.9}"
 PORT="${PORT:-443}"
 SNI="${SNI:-www.microsoft.com}"
-PUBLIC_IP="${PUBLIC_IP:-203.0.113.10}"
-SECLIST_OCID="${SECLIST_OCID:-<SECLIST_OCID>}"
+PUBLIC_IP="${PUBLIC_IP:-}"
+SECLIST_OCID="${SECLIST_OCID:-}"
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 TPL="${SCRIPT_DIR}/server.json.tpl"
@@ -59,7 +60,7 @@ log()  { printf '\033[1;34m[setup]\033[0m %s\n' "$*"; }
 warn() { printf '\033[1;33m[setup]\033[0m %s\n' "$*" >&2; }
 die()  { printf '\033[1;31m[setup] ERROR:\033[0m %s\n' "$*" >&2; exit 1; }
 
-usage() { sed -n '2,32p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0; }
+usage() { awk 'NR>1 && /^#/ {sub(/^# ?/,""); print; next} NR>1 {exit}' "${BASH_SOURCE[0]}"; exit 0; }
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -72,6 +73,8 @@ while [[ $# -gt 0 ]]; do
     --version)      SING_BOX_VERSION="${2:?--version needs a value}"; shift 2 ;;
     --tpl)          TPL="${2:?--tpl needs a value}"; shift 2 ;;
     --creds-out)    CREDS_OUT="${2:?--creds-out needs a value}"; shift 2 ;;
+    --public-ip)    PUBLIC_IP="${2:?--public-ip needs a value}"; shift 2 ;;
+    --seclist-ocid) SECLIST_OCID="${2:?--seclist-ocid needs a value}"; shift 2 ;;
     -h|--help)      usage ;;
     *)              die "unknown argument: $1 (try --help)" ;;
   esac
@@ -81,6 +84,7 @@ done
 [[ "$PORT" =~ ^[0-9]+$ ]] && (( PORT >= 1 && PORT <= 65535 )) || die "invalid --port: $PORT"
 [[ "$SNI" =~ ^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$ ]] || die "invalid --sni: $SNI"
 [[ "$SING_BOX_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "invalid --version: $SING_BOX_VERSION"
+[[ -z "$PUBLIC_IP" || ! "$PUBLIC_IP" =~ [[:space:]] ]] || die "invalid --public-ip: $PUBLIC_IP"
 [[ -f "$TPL" ]] || die "template not found: $TPL"
 [[ $EUID -eq 0 ]] || die "run as root (sudo bash $0 ...)"
 
@@ -93,7 +97,8 @@ fi
 # A1a — VCN security list (opt-in; update REPLACES the whole ingress list)
 # -----------------------------------------------------------------------------
 open_vcn() {
-  command -v oci >/dev/null 2>&1 || die "--vcn needs the OCI CLI (oci) on PATH. Run the oci commands from deploy/vm/README.md on a machine that has it."
+  [[ -n "$SECLIST_OCID" ]] || die "--vcn needs --seclist-ocid <ocid> (or SECLIST_OCID=... in the environment)"
+  command -v oci >/dev/null 2>&1 || die "--vcn needs the OCI CLI (oci) on PATH. Open the port manually in the cloud provider firewall otherwise."
   local tmpd; tmpd="$(mktemp -d)"
   log "VCN: fetching security list $SECLIST_OCID"
   oci network security-list get --security-list-id "$SECLIST_OCID" --output json > "$tmpd/cur.json"
@@ -446,10 +451,22 @@ EOF
 }
 
 print_creds() {
+  if [[ -z "$PUBLIC_IP" ]]; then
+    if command -v curl >/dev/null 2>&1; then
+      PUBLIC_IP="$(curl -fsS --max-time 5 https://ifconfig.me 2>/dev/null || true)"
+    fi
+    if [[ -z "$PUBLIC_IP" ]]; then
+      PUBLIC_IP="$(hostname -I 2>/dev/null | awk '{print $1}' || true)"
+    fi
+    if [[ -z "$PUBLIC_IP" ]]; then
+      warn "could not detect the public IP; pass --public-ip <address> or replace <YOUR_PUBLIC_IP> below"
+      PUBLIC_IP="<YOUR_PUBLIC_IP>"
+    fi
+  fi
   local block
   block="$(cat <<EOF
-# Proxy Gateway — VM (Oracle "Tunnel", me-example-1) VLESS+Reality credentials
-# SECRET — gitignored via **/credentials* — NEVER commit or copy into the repo.
+# Proxy Gateway — VM VLESS+Reality credentials
+# SECRET — never commit or copy into the repo.
 protocol=vless
 transport=tcp
 flow=xtls-rprx-vision
